@@ -1,16 +1,16 @@
 //
 // ESCombinedVWAPSimWideNonA.cs
-// NinjaTrader 8 Strategy — Combined Anchor + Daily + Weekly VWAP + Gann (SIM) v1.1.1
+// NinjaTrader 8 Strategy — Combined Anchor + Daily + Weekly VWAP + Gann (LIVE from Dec 7, 2026) v1.1.1
 //
 // Variant of ESCombinedVWAPSim v1.1.1 (Nov 15, 2026): per-pillar max stop.
-// Zones containing the Anchor (A) keep MaxStopPoints (7 pts). Zones with
-// no Anchor component (pure D, W, G or combinations of them) use the new
-// configurable MaxStopPointsNonAnchor (default 30 pts; raised from 15 on Nov 21, 2026).
+// Dec 7, 2026 (live promotion, his call): MaxStopPoints and MaxStopPointsNonAnchor
+// both 8 pts. Zones containing the Anchor (A) use MaxStopPoints; zones with
+// no Anchor component (pure D, W, G or combinations of them) use MaxStopPointsNonAnchor.
 // Everything else is v1.1.1 unchanged, including the skipped-trade log and shadow tracking.
 // Logs are Name-based, so this variant writes
 // trades_ESCombinedVWAPSimWideNonA.csv and
 // skipped_trades_ESCombinedVWAPSimWideNonA.csv, separate from live.
-// Run on SIM only, in parallel with live ESCombinedVWAPSim.
+// Promoted to live Dec 7, 2026, replacing ESCombinedVWAPSim v1.1.0 on the VPS.
 //
 // Added Nov 15, 2026 (second build, same day):
 // - Opening-range leg (1-min): range = first 1-min candle after RTH
@@ -406,8 +406,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ConfluenceTolerancePoints = 2.0;
 
                 // 04 | Trade management
-                MaxStopPoints = 7.0;
-                MaxStopPointsNonAnchor = 30.0;
+                MaxStopPoints = 8.0;
+                MaxStopPointsNonAnchor = 8.0;
                 RRThresholdPoints = 5.0;
                 HighRR = 2.0;
                 LowRR = 1.0;
