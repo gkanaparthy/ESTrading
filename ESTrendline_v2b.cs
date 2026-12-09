@@ -1,10 +1,10 @@
 // ESTrendline_v2b.cs
 // NinjaTrader 8 Strategy — Tori trendline, modified (v2b). SIM ONLY. 1 contract.
-// ---------------------------------------------------------------------------
+// ----
 // Built Dec 9, 2026 from ESTrendline_v1.cs (Tori). NOT a fresh build: v2b keeps
 // Tori's swing detection, line chaining, zero-intersection rule and RTH session,
 // and changes the entry, stop, target and exit rules per Gautham's Dec 9 calls.
-// Do NOT push to GitHub until he says so. Do NOT modify v1 or ESTrendline_v2.cs
+// Uploaded to GitHub Dec 9, 2026 on his instruction. Do NOT modify v1 or ESTrendline_v2.cs
 // (v2 is a different, drawing-only rebuild).
 //
 // Dec 9 decisions (full log: tori-modifications-proposal-2026-12-09.md):
@@ -41,10 +41,10 @@
 //    PreferDominantTrendline). Exits are stop or target only.
 //  - Backtest basis (Dec 3 v1 run for comparison): MES, Jan 1-Dec 2, 2026,
 //    128 trades, net +$954.05, PF 1.26. v2b runs on 5-min bars, same window.
-// ---------------------------------------------------------------------------
+// ----
 // NOTE: NinjaTrader compilation cannot be verified on this machine. Places
 // where NT8 API behaviour is assumed are marked [NT8-VERIFY] in comments.
-// ---------------------------------------------------------------------------
+// ----
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -199,10 +199,18 @@ namespace NinjaTrader.NinjaScript.Strategies
         private DateTime currentKeyDay = DateTime.MinValue;
         private double dayHigh = double.NaN;
         private double dayLow = double.NaN;
+        private double priorDayHigh = double.NaN;
+        private double priorDayLow = double.NaN;
         private double yesterdayHigh = double.NaN;
         private double yesterdayLow = double.NaN;
         private double premarketHigh = double.NaN;
         private double premarketLow = double.NaN;
+
+        // Backtest diagnostic counters (printed on State.Terminated).
+        private int skipKeyLevelBlockCount;
+        private int skipMaxStopExceededCount;
+        private int skipConfirmFailCount;
+        private int skipOtherCount;
         #endregion
 
         #region Parameters
@@ -326,7 +334,16 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             else if (State == State.DataLoaded)
             {
+                skipKeyLevelBlockCount = 0;
+                skipMaxStopExceededCount = 0;
+                skipConfirmFailCount = 0;
+                skipOtherCount = 0;
                 ResetSessionState();
+            }
+            else if (State == State.Terminated)
+            {
+                if (EnableLogs)
+                    Log2($"[SUMMARY] Skips: KEY_LEVEL_BLOCK={skipKeyLevelBlockCount}, MAX_STOP_EXCEEDED={skipMaxStopExceededCount}, CONFIRM_FAIL={skipConfirmFailCount}, OTHER={skipOtherCount}");
             }
         }
 
@@ -550,7 +567,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                     if (!IsSlopeValid(line))
                         continue;
 
-                    line.IsValid = ValidateZeroIntersection(line, A.BarIndex, CurrentBar);
+                    // Validate through CurrentBar - 1 so a break candle on CurrentBar is not killed before DetectBreakSignal().
+                    line.IsValid = ValidateZeroIntersection(line, A.BarIndex, CurrentBar - 1);
                     if (!line.IsValid)
                         continue;
 
@@ -587,7 +605,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                     if (!IsSlopeValid(line))
                         continue;
 
-                    line.IsValid = ValidateZeroIntersection(line, A.BarIndex, CurrentBar);
+                    // Validate through CurrentBar - 1 so a break candle on CurrentBar is not killed before DetectBreakSignal().
+                    line.IsValid = ValidateZeroIntersection(line, A.BarIndex, CurrentBar - 1);
                     if (!line.IsValid)
                         continue;
 
@@ -634,7 +653,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (!IsSlopeValid(seg))
                 return;
 
-            seg.IsValid = ValidateZeroIntersection(seg, prev.BarIndex, CurrentBar);
+            seg.IsValid = ValidateZeroIntersection(seg, prev.BarIndex, CurrentBar - 1);
             if (!seg.IsValid)
                 return;
 
@@ -664,7 +683,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (!IsSlopeValid(seg))
                 return;
 
-            seg.IsValid = ValidateZeroIntersection(seg, prev.BarIndex, CurrentBar);
+            seg.IsValid = ValidateZeroIntersection(seg, prev.BarIndex, CurrentBar - 1);
             if (!seg.IsValid)
                 return;
 
@@ -680,11 +699,15 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void PruneInvalidSegments()
         {
-            // Remove any segment that is invalidated by body-cross on the current bar.
+            // Remove any segment invalidated by body-cross on the prior bar (CurrentBar - 1),
+            // leaving CurrentBar intact so DetectBreakSignal() can evaluate breaks on this bar.
+            int prevBar = CurrentBar - 1;
+            if (prevBar < 0)
+                return;
             if (uptrendSegments.Count > 0)
-                uptrendSegments.RemoveAll(l => l == null || !ValidateZeroIntersection(l, CurrentBar, CurrentBar));
+                uptrendSegments.RemoveAll(l => l == null || !ValidateZeroIntersection(l, prevBar, prevBar));
             if (downtrendSegments.Count > 0)
-                downtrendSegments.RemoveAll(l => l == null || !ValidateZeroIntersection(l, CurrentBar, CurrentBar));
+                downtrendSegments.RemoveAll(l => l == null || !ValidateZeroIntersection(l, prevBar, prevBar));
         }
 
         private TrendLineModel GetLatestValidSegment(List<TrendLineModel> segments)
@@ -730,10 +753,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void ValidateTrendlines()
         {
+            int endBar = Math.Max(0, CurrentBar - 1);
             if (uptrendLine != null)
-                uptrendLine.IsValid = IsSlopeValid(uptrendLine) && ValidateZeroIntersection(uptrendLine, uptrendLine.A.BarIndex, CurrentBar);
+                uptrendLine.IsValid = IsSlopeValid(uptrendLine) && ValidateZeroIntersection(uptrendLine, uptrendLine.A.BarIndex, endBar);
             if (downtrendLine != null)
-                downtrendLine.IsValid = IsSlopeValid(downtrendLine) && ValidateZeroIntersection(downtrendLine, downtrendLine.A.BarIndex, CurrentBar);
+                downtrendLine.IsValid = IsSlopeValid(downtrendLine) && ValidateZeroIntersection(downtrendLine, downtrendLine.A.BarIndex, endBar);
         }
 
         // Invalidation rule (Tori-style): a line is invalid if it crosses the candle BODY.
@@ -848,6 +872,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
                 else
                 {
+                    skipConfirmFailCount++;
                     if (EnableLogs)
                         Log2("[PENDING] confirmation candle failed (open/close not beyond line), cancelling break");
                     ClearPendingBreak();
@@ -868,6 +893,13 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (!EvaluateBreakEntry(pendingBreakDir, out double stopPx, out double targetPx, out double riskTicks, out string failReason))
             {
+                if (failReason == "KEY_LEVEL_BLOCK")
+                    skipKeyLevelBlockCount++;
+                else if (failReason == "MAX_STOP_EXCEEDED")
+                    skipMaxStopExceededCount++;
+                else
+                    skipOtherCount++;
+
                 if (EnableLogs)
                     Log2($"[SKIP] Break {mode} failed: {failReason}");
                 ClearPendingBreak();
@@ -990,8 +1022,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (!double.IsNaN(premarketLow)) levels.Add(premarketLow);
             if (!double.IsNaN(yesterdayHigh)) levels.Add(yesterdayHigh);
             if (!double.IsNaN(yesterdayLow)) levels.Add(yesterdayLow);
-            if (!double.IsNaN(dayHigh)) levels.Add(dayHigh);
-            if (!double.IsNaN(dayLow)) levels.Add(dayLow);
+            if (!double.IsNaN(priorDayHigh)) levels.Add(priorDayHigh);
+            if (!double.IsNaN(priorDayLow)) levels.Add(priorDayLow);
             if (!double.IsNaN(dailyVwapValue)) levels.Add(dailyVwapValue);
             if (!double.IsNaN(weeklyVwapValue)) levels.Add(weeklyVwapValue);
 
@@ -1150,9 +1182,16 @@ namespace NinjaTrader.NinjaScript.Strategies
                 currentKeyDay = dayKey;
                 dayHigh = double.NaN;
                 dayLow = double.NaN;
+                priorDayHigh = double.NaN;
+                priorDayLow = double.NaN;
                 premarketHigh = double.NaN;
                 premarketLow = double.NaN;
             }
+
+            // Snapshot developing day high/low entering this bar so a breakout bar's
+            // own wick does not self-block in ApplyKeyLevelFilter().
+            priorDayHigh = dayHigh;
+            priorDayLow = dayLow;
 
             dayHigh = double.IsNaN(dayHigh) ? High[0] : Math.Max(dayHigh, High[0]);
             dayLow = double.IsNaN(dayLow) ? Low[0] : Math.Min(dayLow, Low[0]);
@@ -1239,7 +1278,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             TimeSpan start = SessionIntToTimeSpan(SessionStart);
             TimeSpan tod = barTime.TimeOfDay;
-            return tod >= start && tod < start.Add(TimeSpan.FromMinutes(minutes));
+            // Inclusive upper bound so the first 5-min RTH bar (timestamped 08:35:00) is matched.
+            return tod >= start && tod <= start.Add(TimeSpan.FromMinutes(minutes));
         }
 
         private TimeSpan SessionIntToTimeSpan(int hhmmss)
