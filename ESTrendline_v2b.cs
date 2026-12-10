@@ -6,6 +6,10 @@
 // and changes the entry, stop, target and exit rules per Gautham's Dec 9 calls.
 // Uploaded to GitHub Dec 9, 2026 on his instruction. Do NOT modify v1 or ESTrendline_v2.cs
 // (v2 is a different, drawing-only rebuild).
+// Extended-hours mode added Dec 9, 2026 (AllowExtendedHours, default false):
+// entries outside 08:30-14:55 and flatten at the 16:00 ETH close instead of
+// 15:00. Requires an ETH session template on the chart. RTH behaviour unchanged
+// when the toggle is off (the Dec 9 backtest, 268 trades, was RTH-only).
 //
 // Dec 9 decisions (full log: tori-modifications-proposal-2026-12-09.md):
 //  - 5-minute bars (set on the chart, not in code). HTF filter removed.
@@ -262,6 +266,19 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "SessionEndNoNewEntries", GroupName = "2. Entries", Order = 5)]
         public int SessionEndNoNewEntries { get; set; }
 
+        // Extended-hours mode (added Dec 9, 2026). When true, entries are allowed
+        // outside the RTH window (SessionStart-SessionEndNoNewEntries) so the
+        // strategy can trade after hours on an ETH chart, and positions flatten
+        // at the 16:00 ETH close instead of SessionClose. SessionStart stays
+        // 08:30 so the RTH gap check and warmup stay anchored there. The 16:00
+        // flatten matters because ResetSessionState wipes trade state at 17:00
+        // when the new ETH session starts, so no position may be open across 17:00.
+        // Chart must use an ETH session template (CME US Index Futures ETH) or
+        // there are no after-hours bars to trade on.
+        [NinjaScriptProperty]
+        [Display(Name = "AllowExtendedHours", GroupName = "2. Entries", Order = 6)]
+        public bool AllowExtendedHours { get; set; }
+
         [NinjaScriptProperty]
         [Range(0, 20)]
         [Display(Name = "HardStopBufferTicks", GroupName = "3. Exits", Order = 1)]
@@ -320,6 +337,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 UseSwingHighLowLevels = false;
                 SessionStart = 83000;
                 SessionEndNoNewEntries = 145500;
+                AllowExtendedHours = false;
 
                 HardStopBufferTicks = 1;
                 // Reused from v1 as the MaxStopLoss cap (10 points = 40 ticks).
@@ -1126,8 +1144,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                     Log2($"[RISK] Move to BE stop={currentHardStop:0.00}");
             }
 
-            // Session close flatten.
-            if (ToTime(Time[0]) >= SessionClose)
+            // Session close flatten. In extended-hours mode the flatten is at the
+            // 16:00 ETH close, not SessionClose (15:00), so no position is open
+            // across the 17:00 session reset that wipes trade state.
+            int closeTime = AllowExtendedHours ? 160000 : SessionClose;
+            if (ToTime(Time[0]) >= closeTime)
             {
                 if (dir > 0) ExitLong("SessionClose", activeEntrySignal);
                 else ExitShort("SessionClose", activeEntrySignal);
@@ -1261,7 +1282,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         private bool CanOpenNewTrade()
         {
             int t = ToTime(Time[0]);
-            if (t < SessionStart || t > SessionEndNoNewEntries)
+            // RTH entry window. Skipped when AllowExtendedHours is on so the
+            // strategy can take trades after hours on an ETH chart. The 5-minute
+            // warmup below still applies (anchored to SessionStart, 08:30).
+            if (!AllowExtendedHours && (t < SessionStart || t > SessionEndNoNewEntries))
                 return false;
 
             if (Position.MarketPosition != MarketPosition.Flat)
