@@ -10,6 +10,11 @@
 // entries outside 08:30-14:55 and flatten at the 16:00 ETH close instead of
 // 15:00. Requires an ETH session template on the chart. RTH behaviour unchanged
 // when the toggle is off (the Dec 9 backtest, 268 trades, was RTH-only).
+// Skip logging expanded Dec 11, 2026 (logging only, no behaviour change):
+// [SKIP]/[BREAK]/[PENDING]/[ENTRY] lines carry a timestamp and close price,
+// and upstream rejections now log once per line per reason (LINE_INVALID,
+// LINE_CONSUMED, LINE_TOO_YOUNG, DUAL_BREAK, BLOCKED_*), with matching
+// counters in the [SUMMARY] line.
 //
 // Dec 9 decisions (full log: tori-modifications-proposal-2026-12-09.md):
 //  - 5-minute bars (set on the chart, not in code). HTF filter removed.
@@ -215,6 +220,14 @@ namespace NinjaTrader.NinjaScript.Strategies
         private int skipMaxStopExceededCount;
         private int skipConfirmFailCount;
         private int skipOtherCount;
+        // Upstream rejection counters: breaks that never became a pending
+        // break. Counted once per line per reason, matching the log lines.
+        private int skipLineInvalidCount;
+        private int skipLineConsumedCount;
+        private int skipLineTooYoungCount;
+        private int skipDualBreakCount;
+        private int skipBlockedCount;
+        private readonly HashSet<string> loggedRejections = new HashSet<string>();
         #endregion
 
         #region Parameters
@@ -356,12 +369,17 @@ namespace NinjaTrader.NinjaScript.Strategies
                 skipMaxStopExceededCount = 0;
                 skipConfirmFailCount = 0;
                 skipOtherCount = 0;
+                skipLineInvalidCount = 0;
+                skipLineConsumedCount = 0;
+                skipLineTooYoungCount = 0;
+                skipDualBreakCount = 0;
+                skipBlockedCount = 0;
                 ResetSessionState();
             }
             else if (State == State.Terminated)
             {
                 if (EnableLogs)
-                    Log2($"[SUMMARY] Skips: KEY_LEVEL_BLOCK={skipKeyLevelBlockCount}, MAX_STOP_EXCEEDED={skipMaxStopExceededCount}, CONFIRM_FAIL={skipConfirmFailCount}, OTHER={skipOtherCount}");
+                    Log2($"[SUMMARY] Skips: KEY_LEVEL_BLOCK={skipKeyLevelBlockCount}, MAX_STOP_EXCEEDED={skipMaxStopExceededCount}, CONFIRM_FAIL={skipConfirmFailCount}, OTHER={skipOtherCount}, LINE_INVALID={skipLineInvalidCount}, LINE_CONSUMED={skipLineConsumedCount}, LINE_TOO_YOUNG={skipLineTooYoungCount}, DUAL_BREAK={skipDualBreakCount}, BLOCKED={skipBlockedCount}");
             }
         }
 
@@ -387,10 +405,17 @@ namespace NinjaTrader.NinjaScript.Strategies
             ManageOpenPosition();
 
             if (Position.MarketPosition != MarketPosition.Flat)
+            {
+                LogBlockedBreaks("IN_POSITION");
                 return;
+            }
 
-            if (!CanOpenNewTrade())
+            string blockReason = TradeBlockReason();
+            if (blockReason != null)
+            {
+                LogBlockedBreaks(blockReason);
                 return;
+            }
 
             // break detection & entry states
             if (pendingBreakDir == 0)
@@ -420,7 +445,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     initialRiskTicks = HardStopMaxTicks;
 
                 if (EnableLogs)
-                    Log2($"[ENTRY] {activeEntrySignal} qty={Position.Quantity} @ {entryPrice:0.00}, riskTicks={initialRiskTicks:0.0}, target={entryTargetPrice:0.00}");
+                    Log2($"[ENTRY] {Stamp()} {activeEntrySignal} qty={Position.Quantity} @ {entryPrice:0.00}, riskTicks={initialRiskTicks:0.0}, target={entryTargetPrice:0.00}");
             }
         }
         #endregion
@@ -459,6 +484,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             pendingConfirmLow = double.NaN;
             pendingConfirmHigh = double.NaN;
             consumedLineKeys.Clear();
+            loggedRejections.Clear();
 
             pivotHighs.Clear();
             pivotLows.Clear();
@@ -803,17 +829,29 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void DetectBreakSignal()
         {
-            bool longBreak = IsValidBreak(downtrendLine, +1);
-            bool shortBreak = IsValidBreak(uptrendLine, -1);
+            string longReason = BreakRejectionReason(downtrendLine, +1);
+            string shortReason = BreakRejectionReason(uptrendLine, -1);
+            bool longBreak = longReason == null;
+            bool shortBreak = shortReason == null;
 
             // avoid ambiguous dual-break bars
             if (longBreak && shortBreak)
+            {
+                if (LogRejectionOnce(downtrendLine.Key + "|" + uptrendLine.Key + "|DUAL_BREAK",
+                        $"[SKIP] {Stamp()} dual-break bar, both lines broken, no trade, close={Close[0]:0.00}"))
+                    skipDualBreakCount++;
                 return;
+            }
 
             if (longBreak)
                 ArmPendingBreak(+1, downtrendLine);
-            else if (shortBreak)
+            else
+                LogLineRejection(downtrendLine, +1, longReason);
+
+            if (shortBreak)
                 ArmPendingBreak(-1, uptrendLine);
+            else
+                LogLineRejection(uptrendLine, -1, shortReason);
         }
 
         private void ArmPendingBreak(int dir, TrendLineModel line)
@@ -840,22 +878,72 @@ namespace NinjaTrader.NinjaScript.Strategies
             line.IsConsumed = true;
 
             if (EnableLogs)
-                Log2($"[BREAK] {(dir > 0 ? "LONG" : "SHORT")} break at bar {CurrentBar}, line={line.Key}, strong={pendingBreakStrong}, beyond={beyond:0.00}pts");
+                Log2($"[BREAK] {Stamp()} {(dir > 0 ? "LONG" : "SHORT")} break, close={Close[0]:0.00}, line={line.Key}, strong={pendingBreakStrong}, beyond={beyond:0.00}pts");
         }
 
-        private bool IsValidBreak(TrendLineModel line, int dir)
+        // Null when this bar is a valid break of the line. Otherwise why not:
+        // NO_LINE / NO_BREAK (no visible break to explain), or LINE_INVALID /
+        // LINE_CONSUMED / LINE_TOO_YOUNG (price closed beyond the line but a
+        // gate rejected it; these are the ones worth logging).
+        private string BreakRejectionReason(TrendLineModel line, int dir)
         {
-            if (line == null || !line.IsValid || line.IsConsumed)
-                return false;
+            if (line == null)
+                return "NO_LINE";
+
+            double lv = line.ValueAtBar(CurrentBar);
+            bool beyond = dir > 0 ? Close[0] > lv : Close[0] < lv;
+            if (!beyond)
+                return "NO_BREAK";
+
+            if (!line.IsValid)
+                return "LINE_INVALID";
+            if (line.IsConsumed)
+                return "LINE_CONSUMED";
             // v2b: ZERO touches. A line is tradable once MinBarsFromFirstTouch
             // bars have passed since anchor B printed (re-keyed from FirstTouchBar).
             if (CurrentBar - line.B.BarIndex < MinBarsFromFirstTouch)
-                return false;
+                return "LINE_TOO_YOUNG";
 
-            double lv = line.ValueAtBar(CurrentBar);
-            if (dir > 0)
-                return Close[0] > lv;
-            return Close[0] < lv;
+            return null;
+        }
+
+        private void LogLineRejection(TrendLineModel line, int dir, string reason)
+        {
+            if (reason == null || reason == "NO_LINE" || reason == "NO_BREAK")
+                return;
+
+            string msg = $"[SKIP] {Stamp()} {(dir > 0 ? "LONG" : "SHORT")} break rejected: {reason}, close={Close[0]:0.00}, line={line.Key}";
+            if (!LogRejectionOnce(line.Key + "|" + reason, msg))
+                return;
+
+            if (reason == "LINE_INVALID")
+                skipLineInvalidCount++;
+            else if (reason == "LINE_CONSUMED")
+                skipLineConsumedCount++;
+            else if (reason == "LINE_TOO_YOUNG")
+                skipLineTooYoungCount++;
+        }
+
+        // Break detection is gated off (in a position, outside the entry
+        // window, opening warmup). If a valid break is printing anyway, log
+        // once per line why it cannot be taken.
+        private void LogBlockedBreaks(string blockReason)
+        {
+            if (pendingBreakDir != 0)
+                return;
+
+            LogBlockedBreak(downtrendLine, +1, blockReason);
+            LogBlockedBreak(uptrendLine, -1, blockReason);
+        }
+
+        private void LogBlockedBreak(TrendLineModel line, int dir, string blockReason)
+        {
+            if (BreakRejectionReason(line, dir) != null)
+                return;
+
+            string msg = $"[SKIP] {Stamp()} {(dir > 0 ? "LONG" : "SHORT")} break blocked: {blockReason}, close={Close[0]:0.00}, line={line.Key}";
+            if (LogRejectionOnce(line.Key + "|BLOCKED_" + blockReason, msg))
+                skipBlockedCount++;
         }
 
         private void TryEnterFromPendingBreak()
@@ -892,7 +980,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     skipConfirmFailCount++;
                     if (EnableLogs)
-                        Log2("[PENDING] confirmation candle failed (open/close not beyond line), cancelling break");
+                        Log2($"[PENDING] {Stamp()} confirmation candle failed (open/close not beyond line), cancelling break, close={Close[0]:0.00}");
                     ClearPendingBreak();
                 }
                 return;
@@ -902,7 +990,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (CurrentBar > pendingBreakBar + 1)
             {
                 if (EnableLogs)
-                    Log2("[PENDING] stale pending break, cancelling");
+                    Log2($"[PENDING] {Stamp()} stale pending break, cancelling");
                 ClearPendingBreak();
             }
         }
@@ -919,7 +1007,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     skipOtherCount++;
 
                 if (EnableLogs)
-                    Log2($"[SKIP] Break {mode} failed: {failReason}");
+                    Log2($"[SKIP] {Stamp()} Break {mode} failed: {failReason}, close={Close[0]:0.00}");
                 ClearPendingBreak();
                 return;
             }
@@ -1235,6 +1323,23 @@ namespace NinjaTrader.NinjaScript.Strategies
             Print($"[ESTrendline_v2b] {msg}");
         }
 
+        private string Stamp()
+        {
+            return Time[0].ToString("yyyy-MM-dd HH:mm");
+        }
+
+        // Prints a rejection line at most once per key (one line, one reason),
+        // so a level price sits beyond for many bars logs a single line.
+        // Returns true when the rejection is newly recorded.
+        private bool LogRejectionOnce(string key, string msg)
+        {
+            if (!loggedRejections.Add(key))
+                return false;
+            if (EnableLogs)
+                Log2(msg);
+            return true;
+        }
+
         private void HandleRthOpeningGapInvalidation()
         {
             if (rthGapCheckDone)
@@ -1279,23 +1384,26 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
-        private bool CanOpenNewTrade()
+        // Null when a new trade may open; otherwise the blocking reason.
+        // Logging only: any non-null reason blocks trading exactly as the
+        // old CanOpenNewTrade() == false did.
+        private string TradeBlockReason()
         {
             int t = ToTime(Time[0]);
             // RTH entry window. Skipped when AllowExtendedHours is on so the
             // strategy can take trades after hours on an ETH chart. The 5-minute
             // warmup below still applies (anchored to SessionStart, 08:30).
             if (!AllowExtendedHours && (t < SessionStart || t > SessionEndNoNewEntries))
-                return false;
+                return "OUTSIDE_ENTRY_WINDOW";
 
             if (Position.MarketPosition != MarketPosition.Flat)
-                return false;
+                return "IN_POSITION";
 
             // first 5 minutes open warmup
             if (IsInFirstMinutesFromSessionStart(Time[0], 5))
-                return false;
+                return "OPENING_WARMUP";
 
-            return true;
+            return null;
         }
 
         private bool IsInFirstMinutesFromSessionStart(DateTime barTime, int minutes)
