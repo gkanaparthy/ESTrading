@@ -3,6 +3,7 @@ using System;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.IO;
+using System.Windows.Media;
 using NinjaTrader.Cbi;
 using NinjaTrader.Data;
 using NinjaTrader.NinjaScript;
@@ -122,6 +123,58 @@ namespace NinjaTrader.NinjaScript.Strategies
 		public double DailyLoss
 		{ get; set; }
 
+		[NinjaScriptProperty]
+		public bool ScanAllSetups
+		{ get; set; }
+
+		[NinjaScriptProperty]
+		public bool ShowDashboard
+		{ get; set; }
+
+		[NinjaScriptProperty]
+		public bool ShowNearMisses
+		{ get; set; }
+
+		[NinjaScriptProperty]
+		public bool RequireImpulse
+		{ get; set; }
+
+		[NinjaScriptProperty]
+		public bool RequireFirstPullback
+		{ get; set; }
+
+		[NinjaScriptProperty, Range(1, 100)]
+		public int ImpulseLookback
+		{ get; set; }
+
+		[NinjaScriptProperty, Range(1, 100)]
+		public int ImpulseBreakoutLookback
+		{ get; set; }
+
+		[NinjaScriptProperty, Range(0.0, 20.0)]
+		public double ImpulseATRMultiplier
+		{ get; set; }
+
+		[NinjaScriptProperty, Range(0, 100)]
+		public int TouchToleranceTicks
+		{ get; set; }
+
+		[NinjaScriptProperty, Range(0.0, 1.0)]
+		public double MinCloseLocation
+		{ get; set; }
+
+		[NinjaScriptProperty, Range(0.0, 20.0)]
+		public double MinRiskATR
+		{ get; set; }
+
+		[NinjaScriptProperty, Range(0.0, 20.0)]
+		public double MaxRiskATR
+		{ get; set; }
+
+		[NinjaScriptProperty, Range(1, 100)]
+		public int SlopeLookback
+		{ get; set; }
+
 		// ---- State fields ----
 		SMA f, m, s, b;
 		ATR a;
@@ -169,6 +222,14 @@ namespace NinjaTrader.NinjaScript.Strategies
 				Use200 = true;
 				MaxTrades = 4;
 				DailyLoss = 500;
+				ScanAllSetups = ShowDashboard = ShowNearMisses = RequireImpulse = RequireFirstPullback = true;
+				ImpulseLookback = SlopeLookback = 5;
+				ImpulseBreakoutLookback = 10;
+				ImpulseATRMultiplier = 1;
+				TouchToleranceTicks = 0;
+				MinCloseLocation = .65;
+				MinRiskATR = .5;
+				MaxRiskATR = 1.5;
 			}
 			else if (State == State.DataLoaded)
 			{
@@ -181,23 +242,36 @@ namespace NinjaTrader.NinjaScript.Strategies
 				LogRow("Signals", "time,campaign,setup,direction,trigger,stop,decision,sma10,sma21,sma50,sma200,vwap,atr");
 				LogRow("Executions", "time,campaign,event,name,quantity,price,detail");
 				LogRow("Trades", "opened,closed,campaign,setup,direction,qty,avgEntry,avgExit,stop,gross,fees,net,R,runnerGross,mfePoints,maePoints");
+				LogRow("Diagnostics", "time,state,bar,sessionBar,window,warm,halt,open,high,low,close,sma10,sma21,sma50,sma200,vwap,atr,touch10,touch21,touch50,S1Long,S1Short,S1,S2,S3,S4,S5,S6,S7,S8,remaining,decision,detail");
+				LogRow("SessionSummary", "firstObserved,lastObserved,reason,bars,eligibleBars,setup,scannedDirections,qualified,riskRejected,submissionAttempts,filterFailures");
+				Print(Name + " loaded; CSV=" + Csv + " prefix=" + path);
 			}
 			else if (State == State.Realtime)
 			{
+				Print(Name + " REALTIME ForwardOnly=" + ForwardOnly);
+
 				if (!ForwardOnly)
-				{
-					halt = true;
-					Print("Historical mode: do not enable for forward trading");
-				}
+					HaltV3("Historical mode: do not enable for forward trading");
 				else
 				{
 					day = 0;
 					count = losses = 0;
 				}
 			}
+			else if (State == State.Terminated && path != null)
+				Summary("Terminated");
 		}
 
-		// ---- Logging helper ----
+		// ---- Halt / logging helpers ----
+		string haltReason = "";
+
+		void HaltV3(string reason)
+		{
+			halt = true;
+			haltReason = reason;
+			Print(Name + " HALT: " + reason);
+		}
+
 		void LogRow(string file, params object[] values)
 		{
 			if (!Csv)
@@ -205,12 +279,14 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 			try
 			{
-				File.AppendAllText(path + file + ".csv", string.Join(",", Array.ConvertAll(values, x => x is DateTime ? ((DateTime)x).ToString("yyyy-MM-dd HH:mm:ss.fff") : Convert.ToString(x, CultureInfo.InvariantCulture).Replace(',', ';'))) + Environment.NewLine);
+				File.AppendAllText(path + file + ".csv", (values.Length == 1 ? (string)values[0] : string.Join(",", Array.ConvertAll(values, x => x is DateTime ? ((DateTime)x).ToString("yyyy-MM-dd HH:mm:ss.fff") : Convert.ToString(x, CultureInfo.InvariantCulture).Replace(',', ';').Replace('\n', ' ').Replace('\r', ' ')))) + Environment.NewLine);
 			}
 			catch (Exception e)
 			{
-				halt = true;
-				Print(e.Message);
+				if (file == "Diagnostics" || file == "SessionSummary")
+					Print(file + ": " + e.Message);
+				else
+					HaltV3(e.Message);
 			}
 		}
 
@@ -242,6 +318,68 @@ namespace NinjaTrader.NinjaScript.Strategies
 		}
 
 		// ---- Signal logic ----
+		// S1 uses a single predicate for trading and research. A missing impulse can be bypassed independently.
+		bool First21(int d, out double floor, out string detail)
+		{
+			double h = H(d, 0), l = L(d, 0), c = C(d, 0), y = d * m[0], z = d * s[0], tol = TouchToleranceTicks * TickSize;
+			floor = l;
+			string bad = "";
+
+			if (h <= l || c < l + MinCloseLocation * (h - l))
+				bad += "Close|";
+
+			if (d * f[0] <= y || y <= z)
+				bad += "Alignment|";
+
+			if (z <= d * s[SlopeLookback] || y <= d * m[SlopeLookback])
+				bad += "Slope|";
+
+			if (UseVWAP && c <= d * v)
+				bad += "VWAP|";
+
+			if (Use200 && c <= d * b[0])
+				bad += "SMA200|";
+
+			if (l > y + tol)
+				bad += "Touch|";
+
+			if (c <= y)
+				bad += "Reclaim|";
+
+			if (h - l > 1.5 * a[0])
+				bad += "Range|";
+
+			int age = 0;
+			bool clean = true;
+			double low = l;
+
+			for (int j = 1; j <= ImpulseLookback; j++)
+			{
+				if (L(d, j) <= d * m[j] + tol)
+					clean = false;
+
+				if (C(d, j) > Top(d, j + 1, ImpulseBreakoutLookback) && C(d, j) >= d * m[j] + ImpulseATRMultiplier * a[j] && C(d, j) >= L(d, j) + .7 * (H(d, j) - L(d, j)))
+				{
+					age = j;
+					break;
+				}
+
+				low = Math.Min(low, L(d, j));
+			}
+
+			if (age > 0)
+				floor = low;
+
+			if (RequireImpulse && age == 0)
+				bad += "Impulse|";
+
+			if (RequireFirstPullback && !clean)
+				bad += "PriorTouch|";
+
+			detail = bad + "age=" + age;
+			return bad.Length == 0;
+		}
+
 		bool Signal(int k, int d, out double floor)
 		{
 			double h = H(d, 0), l = L(d, 0), c = C(d, 0), t = a[0], x = d * f[0], y = d * m[0], z = d * s[0], w = d * v;
@@ -252,23 +390,15 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 			bool trend = y > z && z > d * s[5] && y > d * m[5] && (!UseVWAP || c > w) && (!Use200 || c > d * b[0]);
 
-			// S1: first pullback to SMA21 after a recent impulse.
 			// S2: pullback to SMA10 while holding above SMA21.
-			if (k == 1 || k == 2)
+			if (k == 2)
 			{
-				double line = k == 1 ? y : x;
-
-				if (!trend || x <= y || l > line || c <= line || h - l > 1.5 * t)
+				if (!trend || x <= y || l > x || c <= x || h - l > 1.5 * t || l <= y || x - y < .35 * t)
 					return false;
 
-				if (k == 2 && (l <= y || x - y < .35 * t))
-					return false;
-
-				for (int j = 1; j <= (k == 1 ? 5 : 3); j++)
+				for (int j = 1; j <= 3; j++)
 				{
-					double refLine = d * (k == 1 ? m[j] : f[j]);
-
-					if (L(d, j) <= refLine)
+					if (L(d, j) <= d * f[j])
 						return false;
 
 					if (C(d, j) > Top(d, j + 1, 10) && C(d, j) >= d * m[j] + a[j] && C(d, j) >= L(d, j) + .7 * (H(d, j) - L(d, j)))
@@ -368,10 +498,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			LogRow("Executions", time, serial, status, o.Name, quantity, trigger != 0 ? trigger : limit, error + " " + comment);
 
 			if (status == OrderState.Rejected || error != ErrorCode.NoError)
-			{
-				halt = true;
-				Print("V3 halted: " + error + comment);
-			}
+				HaltV3("Order " + error + comment);
 		}
 
 		protected override void OnMarketData(MarketDataEventArgs e)
@@ -391,8 +518,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 			if (o == null)
 			{
-				halt = true;
-				Print("Unmapped execution: reconcile account");
+				HaltV3("Unmapped execution: reconcile account");
 				return;
 			}
 
@@ -400,8 +526,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 			if (!pending)
 			{
-				halt = true;
-				Print("Unexpected fill: reconcile account");
+				HaltV3("Unexpected fill: reconcile account");
 				return;
 			}
 
@@ -448,8 +573,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 			if (closed > filled || filled > TradeSize)
 			{
-				halt = true;
-				Print("Quantity mismatch");
+				HaltV3("Quantity mismatch");
 				return;
 			}
 
@@ -461,10 +585,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				LogRow("Trades", opened, time, serial, id, dir, filled, avg, exits / closed, stop, gross, fees, net, r > 0 ? net / r : double.NaN, runs == runClosed ? dir * (runExit - runCost) * Point : double.NaN, ticks ? peak - dir * avg : double.NaN, ticks ? dir * avg - trough : double.NaN);
 
 				if (filled < TradeSize)
-				{
-					halt = true;
-					Print("Incomplete campaign: inspect before restart");
-				}
+					HaltV3("Incomplete campaign: inspect before restart");
 
 				return;
 			}
@@ -472,6 +593,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			if (!ready && hit == pt && runs == TradeSize - pt && runs > runClosed)
 			{
 				ready = true;
+				runnerMark = true;
 
 				if (BreakEven)
 					Tighten(dir * runCost / runs, price);
@@ -514,6 +636,51 @@ namespace NinjaTrader.NinjaScript.Strategies
 			return StartHHmmss == EndHHmmss || (StartHHmmss < EndHHmmss ? n >= StartHHmmss && n < EndHHmmss : n >= StartHHmmss || n < EndHHmmss);
 		}
 
+		// ---- Diagnostics helpers ----
+		int observed, eligible;
+		DateTime since, lastSeen;
+		bool runnerMark, expirySent;
+		int[,] totals = new int[9, 4];
+		System.Collections.Generic.Dictionary<string, int> failures = new System.Collections.Generic.Dictionary<string, int>();
+
+		void Summary(string reason)
+		{
+			if (observed == 0)
+				return;
+
+			string counts = "";
+
+			foreach (var pair in failures)
+				counts += pair.Key + "=" + pair.Value + ";";
+
+			for (int k = 1; k <= 8; k++)
+				LogRow("SessionSummary", since, lastSeen, reason, observed, eligible, k, totals[k, 0], totals[k, 1], totals[k, 2], totals[k, 3], k == 1 ? counts : "");
+
+			observed = eligible = 0;
+			Array.Clear(totals, 0, totals.Length);
+			failures.Clear();
+		}
+
+		void Mark(string label, int d, int slot, Brush color)
+		{
+			if (!Annotate || ChartControl == null)
+				return;
+
+			try
+			{
+				Draw.Text(this, "V3diag" + CurrentBar + "_" + slot + "_" + d, label, 0, (d > 0 ? Low[0] : High[0]) - d * (3 + slot * 4) * TickSize, color);
+			}
+			catch (Exception e)
+			{
+				Print(e.Message);
+			}
+		}
+
+		bool Touch(double p)
+		{
+			return Low[0] <= p && High[0] >= p;
+		}
+
 		// ---- OnBarUpdate ----
 		protected override void OnBarUpdate()
 		{
@@ -521,6 +688,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 			if (reset)
 			{
+				Summary("Rollover");
 				pv = vol = day = 0;
 				start = CurrentBar;
 				count = losses = 0;
@@ -529,102 +697,214 @@ namespace NinjaTrader.NinjaScript.Strategies
 			pv += Volume[0] * (High[0] + Low[0] + Close[0]) / 3;
 			vol += Volume[0];
 
-			if (vol <= 0)
+			if (vol > 0)
+				v = pv / vol;
+
+			if (ForwardOnly && State == State.Historical)
 				return;
 
-			v = pv / vol;
+			if (observed++ == 0)
+				since = Time[0];
 
-			if (CurrentBar < 205 || a[0] <= 0 || (ForwardOnly && State == State.Historical))
-				return;
-
+			lastSeen = Time[0];
+			bool warm = CurrentBar >= 205 && vol > 0 && a[0] > 0;
 			bool cutoff = reset || Bars.IsLastBarOfSession || !Window();
+			string gate = !warm ? "Warmup/volume/ATR" : pending ? "Campaign" : cutoff ? "Session/window" : CurrentBar - start < 8 ? "First8" : Position.MarketPosition != MarketPosition.Flat ? "Position" : count >= MaxTrades ? "MaxTrades" : losses >= MaxLosses ? "MaxLosses" : day <= -DailyLoss ? "DailyLoss" : "Open";
 
-			if (pending)
-			{
-				if (cutoff || halt || CurrentBar - bar >= ExpiryBars || L(dir, 0) <= dir * stop)
-					CancelEntries();
+			if (halt)
+				gate = "HALT " + haltReason;
 
-				if (filled > closed)
-				{
-					if (ready && runs > runClosed)
-						Tighten(dir * f[0] - TickSize, Close[0]);
-
-					return;
-				}
-
-				if (Working(first) || Working(second) || Position.MarketPosition != MarketPosition.Flat)
-					return;
-
-				if ((first == null || TradeSize > pt && second == null) && filled == 0)
-				{
-					halt = true;
-					Print("Missing entry acknowledgement");
-				}
-
-				pending = false;
-				return;
-			}
-
-			if (halt || cutoff || CurrentBar - start < 8 || Position.MarketPosition != MarketPosition.Flat || count >= MaxTrades || losses >= MaxLosses || day <= -DailyLoss)
-				return;
-
+			string decision = gate == "Open" ? "No enabled match" : gate, notes = "", up = "NA", down = "NA";
+			string[] scan = new string[9];
 			bool[] enabled = { false, S1First21, S2Momentum10, S3Reclaim21, S4VWAP50, S5Recovery, S6Compression, S7Exhaustion, S8MeanReversion };
 
-			for (int k = 1; k <= 8; k++)
-				if (enabled[k])
-					for (int d = 1; d >= -1; d -= 2)
+			try
+			{
+				if (runnerMark)
+				{
+					Mark("Runner active", dir, 10, Brushes.Orchid);
+					runnerMark = false;
+				}
+
+				if (!warm)
+					return;
+
+				if (pending)
+				{
+					bool exp = CurrentBar - bar >= ExpiryBars;
+
+					if (exp && !expirySent && (Working(first) || Working(second)))
 					{
-						double bottom;
+						expirySent = true;
+						notes = "Expiry cancel requested #" + serial;
+						Mark("x Expiry request", dir, 9, Brushes.Gray);
+					}
 
-						if ((d > 0 ? !Longs : !Shorts) || !Signal(k, d, out bottom))
-							continue;
+					if (cutoff || halt || exp || L(dir, 0) <= dir * stop)
+						CancelEntries();
 
-						double e = H(d, 0) + TickSize, r = e - bottom + TickSize, cost = r * Point * TradeSize;
-						string reason = r < .5 * a[0] || r > 1.5 * a[0] ? "ATR" : RiskCap > 0 && cost > RiskCap ? "RiskCap" : cost > DailyLoss + day ? "DailyBudget" : "Submit";
-						LogRow("Signals", Time[0], ++serial, k, d, d * e, d * (bottom - TickSize), reason, f[0], m[0], s[0], b[0], v, a[0]);
+					if (filled > closed)
+					{
+						if (ready && runs > runClosed)
+							Tighten(dir * f[0] - TickSize, Close[0]);
+					}
+					else if (!Working(first) && !Working(second) && Position.MarketPosition == MarketPosition.Flat)
+					{
+						if ((first == null || TradeSize > pt && second == null) && filled == 0)
+							HaltV3("Missing entry acknowledgement");
 
-						if (reason != "Submit" || halt)
-							continue;
+						pending = false;
+					}
+				}
 
-						dir = d;
-						id = k;
-						entry = d * e;
-						stop = d * (bottom - TickSize);
-						trail = d * stop;
-						risk = r;
-						bar = CurrentBar;
-						pt = Runner ? Math.Min(TargetQty, TradeSize) : TradeSize;
-						filled = closed = hit = runs = runClosed = 0;
-						buys = exits = fees = runCost = runExit = 0;
-						ready = ticks = exitSent = false;
-						first = second = null;
-						pending = true;
-						double targetTicks = Math.Max(1, Math.Round(TargetR * risk / TickSize));
+				if (gate == "Open")
+					eligible++;
 
-						if (Annotate && ChartControl != null)
-							Draw.Text(this, "V3" + serial, "S" + id + " E " + entry + " SL " + stop + " PT " + (entry + d * targetTicks * TickSize) + " Run " + (TradeSize - pt), 0, stop);
+				int pick = 0, side = 0;
+				double bottom = 0;
 
-						SetStopLoss("PT", CalculationMode.Price, stop, false);
-						SetProfitTarget("PT", CalculationMode.Ticks, targetTicks);
-
-						if (TradeSize > pt)
-							SetStopLoss("Run", CalculationMode.Price, stop, false);
-
-						if (d > 0)
-							EnterLongStopMarket(0, true, pt, entry, "PT");
-						else
-							EnterShortStopMarket(0, true, pt, entry, "PT");
-
-						if (!halt && TradeSize > pt && closed == 0)
+				for (int k = 1; k <= 8; k++)
+					if (enabled[k] || ScanAllSetups)
+						for (int d = 1; d >= -1; d -= 2)
 						{
-							if (d > 0)
-								EnterLongStopMarket(0, true, TradeSize - pt, entry, "Run");
-							else
-								EnterShortStopMarket(0, true, TradeSize - pt, entry, "Run");
+							bool allowed = enabled[k] && (d > 0 ? Longs : Shorts);
+
+							if (!allowed && !ScanAllSetups)
+								continue;
+
+							double low;
+							string why = "", tag = d > 0 ? "L" : "S";
+							totals[k, 0]++;
+							bool ok = k == 1 ? First21(d, out low, out why) : Signal(k, d, out low);
+
+							if (k == 1)
+							{
+								if (d > 0)
+									up = why;
+								else
+									down = why;
+
+								string[] parts = why.Split('|');
+
+								for (int i = 0; i < parts.Length - 1; i++)
+								{
+									string key = tag + parts[i];
+									int n;
+									failures.TryGetValue(key, out n);
+									failures[key] = n + 1;
+								}
+
+								if (ShowNearMisses && allowed && !ok && parts.Length <= 3)
+									Mark("S1 " + why, d, 0, Brushes.Gold);
+							}
+
+							if (!ok)
+							{
+								scan[k] += tag + ":Fail;";
+								continue;
+							}
+
+							totals[k, 1]++;
+							double distance = H(d, 0) + TickSize - low + TickSize, cost = distance * Point * TradeSize;
+							string reason = distance < (k == 1 ? MinRiskATR : .5) * a[0] || distance > (k == 1 ? MaxRiskATR : 1.5) * a[0] ? "ATR" : RiskCap > 0 && cost > RiskCap ? "RiskCap" : cost > DailyLoss + day ? "DailyBudget" : "Submit";
+
+							if (reason != "Submit")
+								totals[k, 2]++;
+
+							scan[k] += tag + ":" + (allowed ? "" : "Shadow-") + (reason == "Submit" ? "Pass" : reason) + " $" + cost.ToString("F2", CultureInfo.InvariantCulture) + ";";
+
+							if (!allowed)
+							{
+								if (ShowNearMisses)
+									Mark("◆ S" + k, d, k, Brushes.DodgerBlue);
+
+								continue;
+							}
+
+							if (gate != "Open" || pick != 0 || halt)
+								continue;
+
+							LogRow("Signals", Time[0], ++serial, k, d, d * (H(d, 0) + TickSize), d * (low - TickSize), reason, f[0], m[0], s[0], b[0], v, a[0]);
+							decision = "S" + k + tag + " " + reason;
+
+							if (reason != "Submit")
+							{
+								Mark(decision, d, k, Brushes.Orange);
+								continue;
+							}
+
+							pick = k;
+							side = d;
+							bottom = low;
 						}
 
-						return;
+				if (pick == 0 || halt)
+					return;
+
+				{
+					int k = pick, d = side;
+					double e = H(d, 0) + TickSize, r = e - bottom + TickSize;
+					expirySent = false;
+					dir = d;
+					id = k;
+					entry = d * e;
+					stop = d * (bottom - TickSize);
+					trail = d * stop;
+					risk = r;
+					bar = CurrentBar;
+					pt = Runner ? Math.Min(TargetQty, TradeSize) : TradeSize;
+					filled = closed = hit = runs = runClosed = 0;
+					buys = exits = fees = runCost = runExit = 0;
+					ready = ticks = exitSent = false;
+					first = second = null;
+					pending = true;
+					double targetTicks = Math.Max(1, Math.Round(TargetR * risk / TickSize));
+					Mark((d > 0 ? "↑" : "↓") + " S" + id + " E " + entry + " SL " + stop + " PT " + (entry + d * targetTicks * TickSize) + " Run " + (TradeSize - pt), d, k, d > 0 ? Brushes.LimeGreen : Brushes.Red);
+					SetStopLoss("PT", CalculationMode.Price, stop, false);
+					SetProfitTarget("PT", CalculationMode.Ticks, targetTicks);
+
+					if (TradeSize > pt)
+						SetStopLoss("Run", CalculationMode.Price, stop, false);
+
+					totals[k, 3]++;
+
+					if (d > 0)
+						EnterLongStopMarket(0, true, pt, entry, "PT");
+					else
+						EnterShortStopMarket(0, true, pt, entry, "PT");
+
+					if (!halt && TradeSize > pt && closed == 0)
+					{
+						if (d > 0)
+							EnterLongStopMarket(0, true, TradeSize - pt, entry, "Run");
+						else
+							EnterShortStopMarket(0, true, TradeSize - pt, entry, "Run");
 					}
+				}
+			}
+			finally
+			{
+				if (halt)
+					decision = "HALT " + haltReason;
+
+				LogRow("Diagnostics", Time[0], State, CurrentBar, CurrentBar - start, Window(), warm, halt, Open[0], High[0], Low[0], Close[0], f[0], m[0], s[0], b[0], vol > 0 ? v : double.NaN, a[0], Touch(f[0]), Touch(m[0]), Touch(s[0]), up, down, scan[1], scan[2], scan[3], scan[4], scan[5], scan[6], scan[7], scan[8], DailyLoss + day, decision, notes);
+
+				if (State == State.Realtime && (observed == 1 || observed % 12 == 0))
+					Print(Name + " heartbeat " + Time[0] + " " + decision);
+
+				if (ShowDashboard && ChartControl != null)
+					try
+					{
+						Draw.TextFixed(this, "V3Status", Name + " | " + State + " " + Time[0] + "\n" + decision + " | bars " + (CurrentBar + 1) + " session " + (CurrentBar - start + 1) + " warm " + warm + "\n10/21/50/200 " + f[0].ToString("F2") + " / " + m[0].ToString("F2") + " / " + s[0].ToString("F2") + " / " + b[0].ToString("F2") + "\nVWAP " + v.ToString("F2") + " ATR " + a[0].ToString("F2") + "\nS1 L failures: " + up + "\nS1 S failures: " + down + "\nTrades " + count + "/" + MaxTrades + " losses " + losses + "/" + MaxLosses + " PnL " + day + " remaining " + (DailyLoss + day) + " entries " + ((Working(first) ? 1 : 0) + (Working(second) ? 1 : 0)), TextPosition.TopRight);
+					}
+					catch (Exception err)
+					{
+						Print(err.Message);
+					}
+
+				if (Bars.IsLastBarOfSession)
+					Summary("SessionEnd");
+			}
 		}
 	}
 }
