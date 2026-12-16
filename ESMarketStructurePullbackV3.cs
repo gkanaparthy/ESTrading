@@ -228,7 +228,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				MaxTrades = 4;
 				DailyLoss = 500;
 				ScanAllSetups = ShowDashboard = ShowNearMisses = RequireImpulse = RequireFirstPullback = true;
-				UseMovingImpulse = false; // Keep existing templates and baseline runs unchanged.
+				UseMovingImpulse = true;
 				ImpulseLookback = SlopeLookback = 5;
 				ImpulseBreakoutLookback = 10;
 				ImpulseATRMultiplier = 1;
@@ -342,6 +342,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		}
 
 		MovingImpulse longImpulse, shortImpulse;
+		readonly ImpulseMarker longImpulseMarker = new ImpulseMarker(), shortImpulseMarker = new ImpulseMarker();
 
 		void AdvanceImpulse(int d, MovingImpulse leg, bool reset)
 		{
@@ -748,6 +749,44 @@ namespace NinjaTrader.NinjaScript.Strategies
 			}
 		}
 
+		sealed class ImpulseMarker
+		{
+			public int Bar = -1;
+			public bool Touched;
+		}
+
+		void MarkImpulse(int d, MovingImpulse leg, ImpulseMarker marker)
+		{
+			if (!Annotate || ChartControl == null)
+				return;
+
+			// Keep the consumed candle muted until expiry, reset, or replacement.
+			int bar = UseMovingImpulse && RequireImpulse && leg.Processed == CurrentBar ? leg.Bar : -1;
+			bool touched = bar >= 0 && leg.Touched;
+			if (marker.Bar == bar && marker.Touched == touched)
+				return;
+
+			string tag = d > 0 ? "V3ImpulseLong" : "V3ImpulseShort";
+			try
+			{
+				if (bar < 0)
+					RemoveDrawObject(tag);
+				else
+				{
+					int age = CurrentBar - bar;
+					Draw.Text(this, tag, d > 0 ? "IMP L" : "IMP S", age,
+						d * (H(d, age) + 3 * TickSize), touched ? Brushes.Gray : d > 0 ? Brushes.LimeGreen : Brushes.Red);
+				}
+
+				marker.Bar = bar;
+				marker.Touched = touched;
+			}
+			catch (Exception e)
+			{
+				Print(e.Message);
+			}
+		}
+
 		bool Touch(double p)
 		{
 			return Low[0] <= p && High[0] >= p;
@@ -783,6 +822,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 			if (ForwardOnly && State == State.Historical)
 				return;
+
+			MarkImpulse(1, longImpulse, longImpulseMarker);
+			MarkImpulse(-1, shortImpulse, shortImpulseMarker);
 
 			if (observed++ == 0)
 				since = Time[0];
