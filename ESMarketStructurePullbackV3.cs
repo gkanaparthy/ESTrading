@@ -139,6 +139,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 		public bool RequireImpulse
 		{ get; set; }
 
+		// Opt-in S1 experiment: refresh on fresh extremes and anchor risk to the rejection bar.
+		[NinjaScriptProperty]
+		public bool UseMovingImpulse
+		{ get; set; }
+
 		[NinjaScriptProperty]
 		public bool RequireFirstPullback
 		{ get; set; }
@@ -223,6 +228,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				MaxTrades = 4;
 				DailyLoss = 500;
 				ScanAllSetups = ShowDashboard = ShowNearMisses = RequireImpulse = RequireFirstPullback = true;
+				UseMovingImpulse = false; // Keep existing templates and baseline runs unchanged.
 				ImpulseLookback = SlopeLookback = 5;
 				ImpulseBreakoutLookback = 10;
 				ImpulseATRMultiplier = 1;
@@ -233,6 +239,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 			}
 			else if (State == State.DataLoaded)
 			{
+				longImpulse = new MovingImpulse();
+				shortImpulse = new MovingImpulse();
 				f = SMA(10);
 				m = SMA(21);
 				s = SMA(50);
@@ -244,7 +252,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				LogRow("Trades", "opened,closed,campaign,setup,direction,qty,avgEntry,avgExit,stop,gross,fees,net,R,runnerGross,mfePoints,maePoints");
 				LogRow("Diagnostics", "time,state,bar,sessionBar,window,warm,halt,open,high,low,close,sma10,sma21,sma50,sma200,vwap,atr,touch10,touch21,touch50,S1Long,S1Short,S1,S2,S3,S4,S5,S6,S7,S8,remaining,decision,detail");
 				LogRow("SessionSummary", "firstObserved,lastObserved,reason,bars,eligibleBars,setup,scannedDirections,qualified,riskRejected,submissionAttempts,filterFailures");
-				Print(Name + " loaded; CSV=" + Csv + " prefix=" + path);
+				Print(Name + " loaded; UseMovingImpulse=" + UseMovingImpulse + " CSV=" + Csv + " prefix=" + path);
 			}
 			else if (State == State.Realtime)
 			{
@@ -318,6 +326,59 @@ namespace NinjaTrader.NinjaScript.Strategies
 		}
 
 		// ---- Signal logic ----
+		bool QualifiesImpulse(int d, int j)
+		{
+			return C(d, j) > Top(d, j + 1, ImpulseBreakoutLookback)
+				&& C(d, j) >= d * m[j] + ImpulseATRMultiplier * a[j]
+				&& C(d, j) >= L(d, j) + .7 * (H(d, j) - L(d, j));
+		}
+
+		// One moving candle per direction. Snapshot the incoming leg for the current
+		// signal before consuming the touch or advancing the leg for the next bar.
+		sealed class MovingImpulse
+		{
+			public int Bar = -1, Processed = -1, SignalAge;
+			public bool Touched, PriorTouch;
+		}
+
+		MovingImpulse longImpulse, shortImpulse;
+
+		void AdvanceImpulse(int d, MovingImpulse leg, bool reset)
+		{
+			if (leg.Processed == CurrentBar)
+				return;
+
+			if (reset || leg.Processed != CurrentBar - 1 || CurrentBar - leg.Bar > ImpulseLookback)
+			{
+				leg.Bar = -1;
+				leg.Touched = false;
+			}
+
+			leg.Processed = CurrentBar;
+			leg.SignalAge = leg.Bar < 0 ? 0 : CurrentBar - leg.Bar;
+			leg.PriorTouch = leg.Touched;
+
+			// OHLC cannot order a touch and a new extreme. A touch wins, even if
+			// the other signal/risk checks fail or entries are currently blocked.
+			if (L(d, 0) <= d * m[0] + TouchToleranceTicks * TickSize)
+			{
+				if (leg.Bar >= 0)
+					leg.Touched = true;
+				return;
+			}
+
+			if (leg.Bar < 0 || leg.Touched)
+			{
+				if (!QualifiesImpulse(d, 0))
+					return;
+			}
+			else if (H(d, 0) <= H(d, leg.SignalAge))
+				return; // Equal highs/lows do not refresh the clock.
+
+			leg.Bar = CurrentBar;
+			leg.Touched = false;
+		}
+
 		// S1 uses a single predicate for trading and research. A missing impulse can be bypassed independently.
 		bool First21(int d, out double floor, out string detail)
 		{
@@ -351,24 +412,35 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 			int age = 0;
 			bool clean = true;
-			double low = l;
-
-			for (int j = 1; j <= ImpulseLookback; j++)
+			if (UseMovingImpulse && RequireImpulse)
 			{
-				if (L(d, j) <= d * m[j] + tol)
-					clean = false;
+				MovingImpulse leg = d > 0 ? longImpulse : shortImpulse;
+				age = leg.SignalAge;
+				clean = !leg.PriorTouch;
+				// Keep floor at this rejection candle's signed low, not a prior swing.
+			}
+			else
+			{
+				// Preserve the original prior-touch scan when impulse is bypassed.
+				double low = l;
 
-				if (C(d, j) > Top(d, j + 1, ImpulseBreakoutLookback) && C(d, j) >= d * m[j] + ImpulseATRMultiplier * a[j] && C(d, j) >= L(d, j) + .7 * (H(d, j) - L(d, j)))
+				for (int j = 1; j <= ImpulseLookback; j++)
 				{
-					age = j;
-					break;
+					if (L(d, j) <= d * m[j] + tol)
+						clean = false;
+
+					if (QualifiesImpulse(d, j))
+					{
+						age = j;
+						break;
+					}
+
+					low = Math.Min(low, L(d, j));
 				}
 
-				low = Math.Min(low, L(d, j));
+				if (!UseMovingImpulse && age > 0)
+					floor = low;
 			}
-
-			if (age > 0)
-				floor = low;
 
 			if (RequireImpulse && age == 0)
 				bad += "Impulse|";
@@ -699,6 +771,15 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 			if (vol > 0)
 				v = pv / vol;
+
+			// Seed the leg from completed history even in forward-only mode.
+			// No order, P&L or CSV evaluation is enabled by this warmup.
+			if (UseMovingImpulse && RequireImpulse && CurrentBar >= ImpulseBreakoutLookback
+				&& CurrentBar >= 20 && a[0] > 0)
+			{
+				AdvanceImpulse(1, longImpulse, reset);
+				AdvanceImpulse(-1, shortImpulse, reset);
+			}
 
 			if (ForwardOnly && State == State.Historical)
 				return;
