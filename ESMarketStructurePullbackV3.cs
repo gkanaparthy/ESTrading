@@ -658,7 +658,20 @@ namespace NinjaTrader.NinjaScript.Strategies
 				LogRow("Trades", opened, time, serial, id, dir, filled, avg, exits / closed, stop, gross, fees, net, r > 0 ? net / r : double.NaN, runs == runClosed ? dir * (runExit - runCost) * Point : double.NaN, ticks ? peak - dir * avg : double.NaN, ticks ? dir * avg - trough : double.NaN);
 
 				if (filled < TradeSize)
-					HaltV3("Incomplete campaign: inspect before restart");
+				{
+					// Partial fill: only one entry leg filled (PT or Run) and that
+					// contract has now exited cleanly, so the campaign is flat with
+					// balanced accounting (closed == filled). Treat it as a completed
+					// smaller campaign: the trade is logged above with the actual
+					// filled quantity, and any entry leg still working is cancelled;
+					// the flat check in OnBarUpdate then clears pending once the
+					// cancel confirms, exactly as after a full fill. Halt only when
+					// a residual position remains, which means the close is not clean.
+					if (Position.MarketPosition == MarketPosition.Flat)
+						CancelEntries();
+					else
+						HaltV3("Incomplete campaign: inspect before restart");
+				}
 
 				return;
 			}
