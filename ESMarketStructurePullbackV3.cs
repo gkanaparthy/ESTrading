@@ -256,6 +256,22 @@ namespace NinjaTrader.NinjaScript.Strategies
 		[Display(Name = "S9EnableContextLogging", GroupName = "S9 Trend Continuation", Order = 18)]
 		public bool S9EnableContextLogging { get; set; }
 
+		[NinjaScriptProperty, Range(0.0, double.MaxValue)]
+		[Display(Name = "S9MaxEMASeparationATR", Description = "Maximum absolute fast/slow EMA gap divided by confirmation ATR. Zero disables.", GroupName = "S9 Trend Continuation", Order = 19)]
+		public double S9MaxEMASeparationATR { get; set; }
+
+		[NinjaScriptProperty, Range(0.0, double.MaxValue)]
+		[Display(Name = "S9MaxExpansionATR", Description = "Maximum original expansion displacement divided by its prior ATR. Zero disables.", GroupName = "S9 Trend Continuation", Order = 20)]
+		public double S9MaxExpansionATR { get; set; }
+
+		[NinjaScriptProperty, Range(0.0, double.MaxValue)]
+		[Display(Name = "S9MaxSlopeATR", Description = "Maximum absolute slow EMA change over S9SlopeLookback divided by confirmation ATR. Zero disables.", GroupName = "S9 Trend Continuation", Order = 21)]
+		public double S9MaxSlopeATR { get; set; }
+
+		[NinjaScriptProperty, Range(1, 100)]
+		[Display(Name = "S9MinConfirmationBars", Description = "First contact counts as bar one. Early reclaims wait for a new valid close within the original pullback window.", GroupName = "S9 Trend Continuation", Order = 22)]
+		public int S9MinConfirmationBars { get; set; }
+
 		// ---- State fields ----
 		SMA f, m, s, b;
 		ATR a;
@@ -331,6 +347,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 				S9MinCloseLocation = 0.50;
 				S9RequireDirectionalBody = true;
 				S9EnableContextLogging = true;
+				S9MaxEMASeparationATR = S9MaxExpansionATR = S9MaxSlopeATR = 0;
+				S9MinConfirmationBars = 1;
 			}
 			else if (State == State.DataLoaded)
 			{
@@ -718,6 +736,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 						best9 = worst9 = time;
 						target9 = stopped9 = DateTime.MinValue;
 						runnerPeak9 = double.MinValue;
+						interior9 = 0;
+						sampleTime9 = DateTime.MinValue;
+						interiorHigh9 = double.MinValue;
+						interiorLow9 = double.MaxValue;
 					}
 				}
 
@@ -929,6 +951,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		// All prices in the detector are signed in the trend direction.
 		sealed class Sequence9
 		{
+			public bool DelayLogged;
 			public int Direction, Number, Missing, StartBar = -1, ContactBar = -1, Key;
 			public double Extreme, Previous, Floor, Depth, Reference, Strength, StartAtr, StartClose, ZoneFast, ZoneSlow;
 			public DateTime Expansion, Contact;
@@ -945,6 +968,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		}
 		sealed class Funnel9
 		{
+			public int GapBlocked, ExpansionBlocked, SlopeBlocked, Delayed;
 			public int Bars, Eligible, Bull, Bear, Neutral, Raw, Starts, Contacts, Expired, Invalid,
 				Confirmed, First, Second, Later, Position, Risk, Session, Sent, Fills, Completed;
 			public double Net;
@@ -960,12 +984,24 @@ namespace NinjaTrader.NinjaScript.Strategies
 		bool valid9, report9;
 		string run9;
 
+		static bool ValidMaximum9(double value)
+		{
+			return value >= 0 && !double.IsInfinity(value);
+		}
+
 		void Init9()
 		{
 			if (BarsPeriod.BarsPeriodType != BarsPeriodType.Minute || BarsPeriod.Value != 5 ||
 				Calculate != Calculate.OnBarClose || S9FastEMAPeriod >= S9SlowEMAPeriod)
 			{
 				Print(Name + " S9 disabled: requires five-minute bars, OnBarClose and fast EMA period < slow EMA period.");
+				return;
+			}
+			if (Math.Max(S9MinConfirmationBars, S9AllowSameBarReclaim ? 1 : 2) > S9MaxPullbackBars ||
+				!ValidMaximum9(S9MaxEMASeparationATR) || !ValidMaximum9(S9MaxExpansionATR) || !ValidMaximum9(S9MaxSlopeATR) ||
+				S9MinConfirmationBars < 1)
+			{
+				Print(Name + " S9 disabled: check nonnegative finite maxima and confirmation window (including same-bar setting).");
 				return;
 			}
 			fast9 = EMA(S9FastEMAPeriod);
@@ -1079,6 +1115,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				}
 				// Freeze the pre-contact extreme. Do not count a reclaim high as part of it.
 				x.ContactBar = CurrentBar;
+				x.DelayLogged = false;
 				x.Contact = Time[0];
 				x.ZoneFast = fast9[0];
 				x.ZoneSlow = slow9[0];
@@ -1102,11 +1139,22 @@ namespace NinjaTrader.NinjaScript.Strategies
 			if ((S9AllowSameBarReclaim || duration > 1) && h > l && c > fast &&
 				(!S9RequireDirectionalBody || c > d * Open[0]) && (c - l) / (h - l) >= S9MinCloseLocation)
 			{
-				stats9.Confirmed++;
-				if (monitor) return true;
-				x.Consume();
+				if (duration >= S9MinConfirmationBars)
+				{
+					stats9.Confirmed++;
+					if (monitor) return true;
+					x.Consume();
+					return false;
+				}
+				// An early close does not confirm later by itself or extend the deadline.
+				if (!x.DelayLogged)
+				{
+					x.DelayLogged = true;
+					stats9.Delayed++;
+					Event9("MinConfirmationBars");
+				}
 			}
-			else if (duration >= S9MaxPullbackBars) Discard9("PullbackExpired");
+			if (duration >= S9MaxPullbackBars) Discard9("PullbackExpired");
 			return false;
 		}
 
@@ -1138,6 +1186,23 @@ namespace NinjaTrader.NinjaScript.Strategies
 			if (cost > DailyLoss + day) reason += "DailyBudget|";
 			if (reason != "") stats9.Risk++;
 			blocked += reason;
+			// Evaluate the locked expansion and current EMA geometry once, at confirmation.
+			// Keep overlapping reasons, consume the pullback, and leave legacy priority intact.
+			if (S9MaxEMASeparationATR > 0 && Math.Abs(fast9[0] - slow9[0]) / atr9[0] > S9MaxEMASeparationATR)
+			{
+				blocked += "MaxEMASeparationATR|";
+				stats9.GapBlocked++;
+			}
+			if (S9MaxExpansionATR > 0 && x.Strength > S9MaxExpansionATR)
+			{
+				blocked += "MaxExpansionATR|";
+				stats9.ExpansionBlocked++;
+			}
+			if (S9MaxSlopeATR > 0 && Math.Abs(slow9[0] - slow9[S9SlopeLookback]) / atr9[0] > S9MaxSlopeATR)
+			{
+				blocked += "MaxSlopeATR|";
+				stats9.SlopeBlocked++;
+			}
 			if (gate != "Open" && blocked == "") blocked = gate;
 			if (pick == 0 && blocked != "") decision = "S9 " + blocked.TrimEnd('|');
 			int campaign = 0;
@@ -1181,8 +1246,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 			Write9("Setups", prefix + "time,setupId,campaign,direction,event,expansion,reference,expansionClose,expansionATR,strengthATR,extreme,contact,pullback,depth,penetration,duration,contactFast,contactSlow,fast,slow,slope,body,range,closeLocation,plannedStop");
 			if (S9EnableContextLogging)
 				Write9("Context", prefix + "time,setupId,campaign,direction,centralTime,bucket,weekday,atr,emaFast,emaSlow,slope,spread,spreadATR,d50,d50ATR,d200,d200ATR,dVWAP,dVWAPATR,last15,fast15,slow15,atr15,agreement15,pullback,depth,strengthATR");
-			Write9("SessionSummary", prefix + "bars,eligible,bull,bear,neutral,rawExpansionBars,expansions,contacts,expiredPullbacks,invalidPullbacks,confirmed,pb1,pb2,later,positionBlocked,riskBlocked,sessionBlocked,submitted,filled,completed,net");
-			Write9("Excursions", prefix + "setupId,campaign,opened,closed,direction,qty,avgEntry,avgExit,stop,initialPoints,initialTicks,riskPerContract,totalRisk,gross,commission,net,campaignR,resolution,mfePoints,maePoints,mfeR,maeR,mfeSeconds,maeSeconds,targetSeconds,stopSeconds,runnerMfePoints,givebackPoints");
+			Write9("SessionSummary", prefix + "bars,eligible,bull,bear,neutral,rawExpansionBars,expansions,contacts,expiredPullbacks,invalidPullbacks,confirmed,pb1,pb2,later,positionBlocked,riskBlocked,sessionBlocked,submitted,filled,completed,net,gapBlocked,expansionBlocked,slopeBlocked,delayedPullbacks,maxEMASeparationATR,maxExpansionATR,maxSlopeATR,minConfirmationBars,allowSameBarReclaim");
+			Write9("Excursions", prefix + "setupId,campaign,opened,closed,direction,qty,avgEntry,avgExit,stop,initialPoints,initialTicks,riskPerContract,totalRisk,gross,commission,net,campaignR,resolution,mfePoints,maePoints,mfeR,maeR,mfeSeconds,maeSeconds,targetSeconds,stopSeconds,runnerMfePoints,givebackPoints,interiorBars,interiorMfePoints,interiorMaePoints,interiorMfeR,interiorMaeR");
 		}
 
 		void Finish9()
@@ -1191,7 +1256,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 			Funnel9 t = stats9;
 			Write9("SessionSummary", run9, Instrument.FullName, tradingDay9, t.Bars, t.Eligible, t.Bull, t.Bear, t.Neutral,
 				t.Raw, t.Starts, t.Contacts, t.Expired, t.Invalid, t.Confirmed, t.First, t.Second, t.Later, t.Position,
-				t.Risk, t.Session, t.Sent, t.Fills, t.Completed, t.Net);
+				t.Risk, t.Session, t.Sent, t.Fills, t.Completed, t.Net, t.GapBlocked, t.ExpansionBlocked, t.SlopeBlocked, t.Delayed,
+				S9MaxEMASeparationATR, S9MaxExpansionATR, S9MaxSlopeATR, S9MinConfirmationBars, S9AllowSameBarReclaim);
 			report9 = false;
 		}
 
@@ -1281,6 +1347,30 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		DateTime best9, worst9, target9, stopped9;
 		double runnerPeak9;
+
+		// Conservative lower bounds for runs without Last events. Exclude both
+		// boundary bars. Buffer until a later timestamp proves the bar is interior.
+		int interior9;
+		DateTime sampleTime9;
+		double sampleHigh9, sampleLow9, interiorHigh9, interiorLow9;
+
+		void FlushInterior9(DateTime until)
+		{
+			if (sampleTime9 == DateTime.MinValue || sampleTime9 >= until) return;
+			interiorHigh9 = Math.Max(interiorHigh9, sampleHigh9);
+			interiorLow9 = Math.Min(interiorLow9, sampleLow9);
+			interior9++;
+			sampleTime9 = DateTime.MinValue;
+		}
+
+		void SampleInterior9()
+		{
+			FlushInterior9(Time[0]);
+			if (Time[1] < opened || Time[0] <= opened || Time[0] - Time[1] != TimeSpan.FromMinutes(5)) return;
+			sampleTime9 = Time[0];
+			sampleHigh9 = H(dir, 0);
+			sampleLow9 = L(dir, 0);
+		}
 		double Seconds9(DateTime when)
 		{
 			return when == DateTime.MinValue ? double.NaN : (when-opened).TotalSeconds;
@@ -1293,6 +1383,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 		}
 		void Complete9(DateTime when, double avg, double gross, double net, double exposure)
 		{
+			FlushInterior9(when);
+			double barMfe = interior9 > 0 ? Math.Max(0, interiorHigh9 - dir*avg) : double.NaN;
+			double barMae = interior9 > 0 ? Math.Max(0, dir*avg - interiorLow9) : double.NaN;
 			stats9.Completed++;
 			stats9.Net += net;
 			double unit = Math.Abs(avg-stop), favorable = ticks ? peak-dir*avg : double.NaN,
@@ -1303,12 +1396,14 @@ namespace NinjaTrader.NinjaScript.Strategies
 				unit > 0 ? favorable/unit : double.NaN, unit > 0 ? adverse/unit : double.NaN,
 				ticks ? Seconds9(best9) : double.NaN, ticks ? Seconds9(worst9) : double.NaN,
 				Seconds9(target9), Seconds9(stopped9), ticks && ready && runs > 0 ? runnerPeak9-dir*runCost/runs : double.NaN,
-				favorable-dir*(exits/closed-avg));
+				favorable-dir*(exits/closed-avg), interior9, barMfe, barMae,
+				unit > 0 ? barMfe/unit : double.NaN, unit > 0 ? barMae/unit : double.NaN);
 		}
 
 		// ---- OnBarUpdate ----
 		protected override void OnBarUpdate()
 		{
+			if (id == 9 && filled > closed && CurrentBar > 0) SampleInterior9();
 			bool reset = Bars.IsFirstBarOfSession || CurrentBar == 0;
 
 			if (reset)
