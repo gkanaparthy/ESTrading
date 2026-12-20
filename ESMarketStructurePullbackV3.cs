@@ -180,6 +180,82 @@ namespace NinjaTrader.NinjaScript.Strategies
 		public int SlopeLookback
 		{ get; set; }
 
+		[NinjaScriptProperty]
+		[Display(Name = "EnableS9", GroupName = "S9 Trend Continuation", Order = 0)]
+		public bool EnableS9 { get; set; }
+
+		[NinjaScriptProperty]
+		[Display(Name = "S9EnableLong", GroupName = "S9 Trend Continuation", Order = 1)]
+		public bool S9EnableLong { get; set; }
+
+		[NinjaScriptProperty]
+		[Display(Name = "S9EnableShort", GroupName = "S9 Trend Continuation", Order = 2)]
+		public bool S9EnableShort { get; set; }
+
+		[NinjaScriptProperty, Range(1, 200)]
+		[Display(Name = "S9FastEMAPeriod", GroupName = "S9 Trend Continuation", Order = 3)]
+		public int S9FastEMAPeriod { get; set; }
+
+		[NinjaScriptProperty, Range(2, 200)]
+		[Display(Name = "S9SlowEMAPeriod", GroupName = "S9 Trend Continuation", Order = 4)]
+		public int S9SlowEMAPeriod { get; set; }
+
+		[NinjaScriptProperty, Range(1, 200)]
+		[Display(Name = "S9ATRPeriod", GroupName = "S9 Trend Continuation", Order = 5)]
+		public int S9ATRPeriod { get; set; }
+
+		[NinjaScriptProperty, Range(1, 100)]
+		[Display(Name = "S9SlopeLookback", GroupName = "S9 Trend Continuation", Order = 6)]
+		public int S9SlopeLookback { get; set; }
+
+		[NinjaScriptProperty, Range(1, 100)]
+		[Display(Name = "S9ImpulseLookback", GroupName = "S9 Trend Continuation", Order = 7)]
+		public int S9ImpulseLookback { get; set; }
+
+		[NinjaScriptProperty, Range(0.0, 20.0)]
+		[Display(Name = "S9ImpulseATRMultiplier", GroupName = "S9 Trend Continuation", Order = 8)]
+		public double S9ImpulseATRMultiplier { get; set; }
+
+		[NinjaScriptProperty, Range(0.0, 20.0)]
+		[Display(Name = "S9MinPriceToFastEMAATR", GroupName = "S9 Trend Continuation", Order = 9)]
+		public double S9MinPriceToFastEMAATR { get; set; }
+
+		[NinjaScriptProperty, Range(1, 100)]
+		[Display(Name = "S9ExpansionExpiryBars", GroupName = "S9 Trend Continuation", Order = 10)]
+		public int S9ExpansionExpiryBars { get; set; }
+
+		[NinjaScriptProperty, Range(1, 100)]
+		[Display(Name = "S9MaxPullbackBars", GroupName = "S9 Trend Continuation", Order = 11)]
+		public int S9MaxPullbackBars { get; set; }
+
+		[NinjaScriptProperty]
+		[Display(Name = "S9AllowSameBarReclaim", GroupName = "S9 Trend Continuation", Order = 12)]
+		public bool S9AllowSameBarReclaim { get; set; }
+
+		[NinjaScriptProperty, Range(1, 100)]
+		[Display(Name = "S9MaxPullbacksPerSequence", GroupName = "S9 Trend Continuation", Order = 13)]
+		public int S9MaxPullbacksPerSequence { get; set; }
+
+		[NinjaScriptProperty]
+		[Display(Name = "S9RequireRenewalExtreme", GroupName = "S9 Trend Continuation", Order = 14)]
+		public bool S9RequireRenewalExtreme { get; set; }
+
+		[NinjaScriptProperty, Range(1, 100)]
+		[Display(Name = "S9SequenceResetBars", GroupName = "S9 Trend Continuation", Order = 15)]
+		public int S9SequenceResetBars { get; set; }
+
+		[NinjaScriptProperty, Range(0.0, 1.0)]
+		[Display(Name = "S9MinCloseLocation", GroupName = "S9 Trend Continuation", Order = 16)]
+		public double S9MinCloseLocation { get; set; }
+
+		[NinjaScriptProperty]
+		[Display(Name = "S9RequireDirectionalBody", GroupName = "S9 Trend Continuation", Order = 17)]
+		public bool S9RequireDirectionalBody { get; set; }
+
+		[NinjaScriptProperty]
+		[Display(Name = "S9EnableContextLogging", GroupName = "S9 Trend Continuation", Order = 18)]
+		public bool S9EnableContextLogging { get; set; }
+
 		// ---- State fields ----
 		SMA f, m, s, b;
 		ATR a;
@@ -236,6 +312,25 @@ namespace NinjaTrader.NinjaScript.Strategies
 				MinCloseLocation = .65;
 				MinRiskATR = .5;
 				MaxRiskATR = 1.5;
+				EnableS9 = false;
+				S9EnableLong = true;
+				S9EnableShort = true;
+				S9FastEMAPeriod = 10;
+				S9SlowEMAPeriod = 21;
+				S9ATRPeriod = 14;
+				S9SlopeLookback = 3;
+				S9ImpulseLookback = 5;
+				S9ImpulseATRMultiplier = 0.75;
+				S9MinPriceToFastEMAATR = 0.25;
+				S9ExpansionExpiryBars = 12;
+				S9MaxPullbackBars = 4;
+				S9AllowSameBarReclaim = true;
+				S9MaxPullbacksPerSequence = 2;
+				S9RequireRenewalExtreme = true;
+				S9SequenceResetBars = 3;
+				S9MinCloseLocation = 0.50;
+				S9RequireDirectionalBody = true;
+				S9EnableContextLogging = true;
 			}
 			else if (State == State.DataLoaded)
 			{
@@ -252,6 +347,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				LogRow("Trades", "opened,closed,campaign,setup,direction,qty,avgEntry,avgExit,stop,gross,fees,net,R,runnerGross,mfePoints,maePoints");
 				LogRow("Diagnostics", "time,state,bar,sessionBar,window,warm,halt,open,high,low,close,sma10,sma21,sma50,sma200,vwap,atr,touch10,touch21,touch50,S1Long,S1Short,S1,S2,S3,S4,S5,S6,S7,S8,remaining,decision,detail");
 				LogRow("SessionSummary", "firstObserved,lastObserved,reason,bars,eligibleBars,setup,scannedDirections,qualified,riskRejected,submissionAttempts,filterFailures");
+				if (EnableS9) Init9();
 				Print(Name + " loaded; UseMovingImpulse=" + UseMovingImpulse + " CSV=" + Csv + " prefix=" + path);
 			}
 			else if (State == State.Realtime)
@@ -267,7 +363,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 				}
 			}
 			else if (State == State.Terminated && path != null)
+				{
 				Summary("Terminated");
+				if (valid9) Finish9();
+			}
 		}
 
 		// ---- Halt / logging helpers ----
@@ -580,6 +679,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				return;
 
 			double p = dir * e.Price;
+			if (id == 9) Observe9(p, e.Time);
 			peak = Math.Max(peak, p);
 			trough = Math.Min(trough, p);
 			ticks = true;
@@ -612,6 +712,13 @@ namespace NinjaTrader.NinjaScript.Strategies
 					opened = time;
 					count++;
 					peak = trough = dir * price;
+					if (id == 9)
+					{
+						stats9.Fills++;
+						best9 = worst9 = time;
+						target9 = stopped9 = DateTime.MinValue;
+						runnerPeak9 = double.MinValue;
+					}
 				}
 
 				filled += q;
@@ -625,6 +732,14 @@ namespace NinjaTrader.NinjaScript.Strategies
 			}
 			else
 			{
+				if (id == 9)
+				{
+					Observe9(dir * price, time);
+					if (o.FromEntrySignal == "PT" && o.OrderType == OrderType.Limit && hit + q >= pt)
+						target9 = time;
+					if (o.OrderType == OrderType.StopMarket && stopped9 == DateTime.MinValue && !ready)
+						stopped9 = time;
+				}
 				closed += q;
 				exits += price * q;
 
@@ -641,6 +756,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 					CancelEntries();
 			}
 
+			if (id == 9 && (o.Name == "PT" || o.Name == "Run")) Observe9(dir * price, time);
 			peak = Math.Max(peak, dir * price);
 			trough = Math.Min(trough, dir * price);
 
@@ -654,6 +770,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			{
 				double gross = dir * (exits - buys) * Point, net = gross - fees, avg = buys / filled, r = Math.Abs(avg - stop) * filled * Point;
 				day += net;
+				if (id == 9) Complete9(time, avg, gross, net, r);
 				losses = net < 0 ? losses + 1 : 0;
 				LogRow("Trades", opened, time, serial, id, dir, filled, avg, exits / closed, stop, gross, fees, net, r > 0 ? net / r : double.NaN, runs == runClosed ? dir * (runExit - runCost) * Point : double.NaN, ticks ? peak - dir * avg : double.NaN, ticks ? dir * avg - trough : double.NaN);
 
@@ -680,6 +797,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			{
 				ready = true;
 				runnerMark = true;
+				if (id == 9) runnerPeak9 = dir * price;
 
 				if (BreakEven)
 					Tighten(dir * runCost / runs, price);
@@ -805,6 +923,389 @@ namespace NinjaTrader.NinjaScript.Strategies
 			return Low[0] <= p && High[0] >= p;
 		}
 
+		// S9 first release: opt-in, five-minute, confirmation market entries only.
+		// S1-S8 have priority. Direction flags are ANDed with Longs/Shorts.
+		// Disable S1-S8 for an isolated test. Context never authorizes an order.
+		// All prices in the detector are signed in the trend direction.
+		sealed class Sequence9
+		{
+			public int Direction, Number, Missing, StartBar = -1, ContactBar = -1, Key;
+			public double Extreme, Previous, Floor, Depth, Reference, Strength, StartAtr, StartClose, ZoneFast, ZoneSlow;
+			public DateTime Expansion, Contact;
+			public string DepthClass
+			{
+				get { return ContactBar < 0 ? "" : Depth > 1 ? "Overshoot" : Depth >= .75 ? "Deep" : Depth >= .25 ? "Normal" : "Shallow"; }
+			}
+			public void Consume()
+			{
+				if (ContactBar >= 0)
+					Previous = Extreme;
+				StartBar = ContactBar = -1;
+			}
+		}
+		sealed class Funnel9
+		{
+			public int Bars, Eligible, Bull, Bear, Neutral, Raw, Starts, Contacts, Expired, Invalid,
+				Confirmed, First, Second, Later, Position, Risk, Session, Sent, Fills, Completed;
+			public double Net;
+		}
+		Sequence9 seq9 = new Sequence9();
+		Funnel9 stats9 = new Funnel9();
+		EMA fast9, slow9, mid9, long9;
+		ATR atr9;
+		SessionIterator calendar9;
+		DateTime tradingDay9;
+		TimeZoneInfo central9;
+		int key9, activeKey9;
+		bool valid9, report9;
+		string run9;
+
+		void Init9()
+		{
+			if (BarsPeriod.BarsPeriodType != BarsPeriodType.Minute || BarsPeriod.Value != 5 ||
+				Calculate != Calculate.OnBarClose || S9FastEMAPeriod >= S9SlowEMAPeriod)
+			{
+				Print(Name + " S9 disabled: requires five-minute bars, OnBarClose and fast EMA period < slow EMA period.");
+				return;
+			}
+			fast9 = EMA(S9FastEMAPeriod);
+			slow9 = EMA(S9SlowEMAPeriod);
+			atr9 = S9ATRPeriod == 14 ? a : ATR(S9ATRPeriod);
+			mid9 = EMA(50);
+			long9 = EMA(200);
+			calendar9 = new SessionIterator(Bars);
+			if (S9EnableContextLogging)
+			{
+				try { central9 = TimeZoneInfo.FindSystemTimeZoneById("Central Standard Time"); }
+				catch (Exception err) { Print("S9 CT buckets unavailable: " + err.Message); }
+			}
+			run9 = Path.GetFileName(path);
+			valid9 = true;
+			Headers9();
+		}
+
+		int Environment9()
+		{
+			double slope = slow9[0] - slow9[S9SlopeLookback];
+			return fast9[0] > slow9[0] && slope > 0 ? 1 : fast9[0] < slow9[0] && slope < 0 ? -1 : 0;
+		}
+
+		void Discard9(string why)
+		{
+			if (seq9.StartBar < 0) return;
+			if (seq9.ContactBar >= 0)
+			{
+				if (why == "PullbackExpired") stats9.Expired++;
+				else stats9.Invalid++;
+			}
+			Event9(why);
+			seq9.Consume();
+		}
+
+		// The sequence is advanced even while the shared order engine is busy.
+		// A true result is consumed once by Select9, including blocked confirmations.
+		bool Advance9(bool reset, bool warm, string gate)
+		{
+			bool monitor = !ForwardOnly || State != State.Historical;
+			if (reset || tradingDay9 == DateTime.MinValue || (monitor && !report9))
+			{
+				if (report9 && reset)
+				{
+					Discard9("SessionReset");
+					Finish9();
+				}
+				calendar9.GetNextSession(Time[0], true);
+				tradingDay9 = calendar9.ActualTradingDayExchange;
+				if (reset) seq9 = new Sequence9();
+				stats9 = new Funnel9();
+			}
+			report9 = monitor;
+			if (S9EnableContextLogging) ContextBar9(reset);
+			if (!warm || CurrentBar < Math.Max(S9SlowEMAPeriod + S9SlopeLookback, Math.Max(S9ATRPeriod, S9ImpulseLookback))
+				|| !(atr9[1] > 0) || !(atr9[0] > 0) || double.IsNaN(fast9[0] + slow9[0] + slow9[S9SlopeLookback]))
+			{
+				Discard9("InvalidData");
+				return false;
+			}
+			int d = Environment9();
+			stats9.Bars++;
+			if (gate == "Open") stats9.Eligible++;
+			if (d > 0) stats9.Bull++;
+			else if (d < 0) stats9.Bear++;
+			else stats9.Neutral++;
+
+			if (seq9.Direction != 0 && seq9.Direction != d)
+			{
+				Discard9("TrendLost");
+				if (d != 0 || ++seq9.Missing >= S9SequenceResetBars)
+					seq9 = new Sequence9();
+			}
+			if (d == 0) return false;
+			Sequence9 x = seq9;
+			x.Direction = d;
+			x.Missing = 0;
+			double fast = d * fast9[0], slow = d * slow9[0], c = C(d, 0), h = H(d, 0), l = L(d, 0);
+			double reference = -Top(-d, 1, S9ImpulseLookback);
+			double strength = (c - reference) / atr9[1];
+			bool expansion = c > fast && strength >= S9ImpulseATRMultiplier &&
+				c - fast >= S9MinPriceToFastEMAATR * atr9[1];
+			if (expansion) stats9.Raw++;
+			if (x.StartBar < 0)
+			{
+				if (expansion && (x.Number == 0 || !S9RequireRenewalExtreme || c > x.Previous))
+				{
+					x.StartBar = CurrentBar;
+					x.Key = ++key9;
+					x.Expansion = Time[0];
+					x.StartClose = c;
+					x.StartAtr = atr9[1];
+					x.Extreme = h;
+					x.Reference = reference;
+					x.Strength = strength;
+					stats9.Starts++;
+					Event9("Expansion");
+				}
+				return false;
+			}
+
+			if (x.ContactBar < 0)
+			{
+				if (l > fast || h < slow)
+				{
+					x.Extreme = Math.Max(x.Extreme, h);
+					if (c < slow) Discard9("GapThroughSlow");
+					else if (CurrentBar - x.StartBar >= S9ExpansionExpiryBars) Discard9("ExpansionExpired");
+					return false;
+				}
+				// Freeze the pre-contact extreme. Do not count a reclaim high as part of it.
+				x.ContactBar = CurrentBar;
+				x.Contact = Time[0];
+				x.ZoneFast = fast9[0];
+				x.ZoneSlow = slow9[0];
+				x.Floor = l;
+				x.Depth = 0;
+				x.Number++;
+				stats9.Contacts++;
+				if (x.Number == 1) stats9.First++;
+				else if (x.Number == 2) stats9.Second++;
+				else stats9.Later++;
+			}
+			x.Depth = Math.Max(x.Depth, (fast - l) / (fast - slow));
+			x.Floor = Math.Min(x.Floor, l);
+			int duration = CurrentBar - x.ContactBar + 1;
+			if (duration == 1) Event9("Contact");
+			if (c < slow)
+			{
+				Discard9("FailedSlowEMA");
+				return false;
+			}
+			if ((S9AllowSameBarReclaim || duration > 1) && h > l && c > fast &&
+				(!S9RequireDirectionalBody || c > d * Open[0]) && (c - l) / (h - l) >= S9MinCloseLocation)
+			{
+				stats9.Confirmed++;
+				if (monitor) return true;
+				x.Consume();
+			}
+			else if (duration >= S9MaxPullbackBars) Discard9("PullbackExpired");
+			return false;
+		}
+
+		void Select9(string gate, bool cutoff, ref int pick, ref int side, ref double bottom, ref string decision)
+		{
+			Sequence9 x = seq9;
+			int d = x.Direction;
+			string blocked = "";
+			if (x.Number > S9MaxPullbacksPerSequence) blocked += "SequenceBlocked|";
+			if (d > 0 ? !Longs || !S9EnableLong : !Shorts || !S9EnableShort) blocked += "DirectionBlocked|";
+			if (cutoff || CurrentBar - start < 8)
+			{
+				blocked += "SessionBlocked|";
+				stats9.Session++;
+			}
+			if (pick != 0 || gate == "Campaign" || gate == "Position" || pending || Position.MarketPosition != MarketPosition.Flat)
+			{
+				blocked += pick != 0 ? "HigherPriority|" : "PositionBlocked|";
+				stats9.Position++;
+			}
+			// The signal close is a planning reference only. Fills come from OnExecutionUpdate.
+			double distance = C(d, 0) - x.Floor + TickSize, cost = distance * Point * TradeSize;
+			string reason = "";
+			if (halt) reason += "Halt|";
+			if (count >= MaxTrades) reason += "MaxTrades|";
+			if (losses >= MaxLosses) reason += "MaxLosses|";
+			if (distance < .5 * a[0] || distance > 1.5 * a[0]) reason += "ATR|";
+			if (RiskCap > 0 && cost > RiskCap) reason += "RiskCap|";
+			if (cost > DailyLoss + day) reason += "DailyBudget|";
+			if (reason != "") stats9.Risk++;
+			blocked += reason;
+			if (gate != "Open" && blocked == "") blocked = gate;
+			if (pick == 0 && blocked != "") decision = "S9 " + blocked.TrimEnd('|');
+			int campaign = 0;
+			if (blocked == "")
+			{
+				campaign = ++serial;
+				LogRow("Signals", Time[0], serial, 9, d, Close[0], d * (x.Floor - TickSize), "Submit", f[0], m[0], s[0], b[0], v, a[0]);
+				if (halt) blocked = "Halt";
+				else
+				{
+					activeKey9 = x.Key;
+					pick = 9;
+					side = d;
+					bottom = x.Floor;
+					decision = "S9 " + (d > 0 ? "Long" : "Short") + " Submit";
+				}
+			}
+			Event9(blocked == "" ? "EntryPending" : blocked.TrimEnd('|'), campaign);
+			if (S9EnableContextLogging) Context9(campaign);
+			x.Consume();
+		}
+
+		// Separate research output. A write failure must never interrupt protective orders.
+		void Write9(string file, params object[] fields)
+		{
+			if (!Csv) return;
+			try
+			{
+				string row = fields.Length == 1 ? (string)fields[0] :
+					string.Join(",", Array.ConvertAll(fields, value => value is DateTime ?
+						((DateTime)value).ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture) :
+						Convert.ToString(value, CultureInfo.InvariantCulture).Replace(',', ';').Replace('\r',' ').Replace('\n',' ')));
+				File.AppendAllText(path + "S9_" + file + ".csv", row + Environment.NewLine);
+			}
+			catch (Exception err) { Print("S9 " + file + ": " + err.Message); }
+		}
+
+		void Headers9()
+		{
+			string prefix = "run,instrument,tradingDay,";
+			Write9("Setups", prefix + "time,setupId,campaign,direction,event,expansion,reference,expansionClose,expansionATR,strengthATR,extreme,contact,pullback,depth,penetration,duration,contactFast,contactSlow,fast,slow,slope,body,range,closeLocation,plannedStop");
+			if (S9EnableContextLogging)
+				Write9("Context", prefix + "time,setupId,campaign,direction,centralTime,bucket,weekday,atr,emaFast,emaSlow,slope,spread,spreadATR,d50,d50ATR,d200,d200ATR,dVWAP,dVWAPATR,last15,fast15,slow15,atr15,agreement15,pullback,depth,strengthATR");
+			Write9("SessionSummary", prefix + "bars,eligible,bull,bear,neutral,rawExpansionBars,expansions,contacts,expiredPullbacks,invalidPullbacks,confirmed,pb1,pb2,later,positionBlocked,riskBlocked,sessionBlocked,submitted,filled,completed,net");
+			Write9("Excursions", prefix + "setupId,campaign,opened,closed,direction,qty,avgEntry,avgExit,stop,initialPoints,initialTicks,riskPerContract,totalRisk,gross,commission,net,campaignR,resolution,mfePoints,maePoints,mfeR,maeR,mfeSeconds,maeSeconds,targetSeconds,stopSeconds,runnerMfePoints,givebackPoints");
+		}
+
+		void Finish9()
+		{
+			if (!report9) return;
+			Funnel9 t = stats9;
+			Write9("SessionSummary", run9, Instrument.FullName, tradingDay9, t.Bars, t.Eligible, t.Bull, t.Bear, t.Neutral,
+				t.Raw, t.Starts, t.Contacts, t.Expired, t.Invalid, t.Confirmed, t.First, t.Second, t.Later, t.Position,
+				t.Risk, t.Session, t.Sent, t.Fills, t.Completed, t.Net);
+			report9 = false;
+		}
+
+		void Event9(string action, int campaign = 0)
+		{
+			if (!report9 || !Csv) return;
+			Sequence9 x = seq9;
+			int d = x.Direction;
+			bool touched = x.ContactBar >= 0;
+			double range = High[0] - Low[0];
+			Write9("Setups", run9, Instrument.FullName, tradingDay9, Time[0], x.Key, campaign, d, action,
+				x.Expansion, d*x.Reference, d*x.StartClose, x.StartAtr, x.Strength, d*x.Extreme,
+				touched ? (object)x.Contact : "", touched ? x.Number : x.Number+1, x.DepthClass,
+				touched ? x.Depth : double.NaN, touched ? CurrentBar-x.ContactBar+1 : 0,
+				touched ? x.ZoneFast : double.NaN, touched ? x.ZoneSlow : double.NaN,
+				fast9[0], slow9[0], slow9[0]-slow9[S9SlopeLookback], Close[0]-Open[0], range,
+				range > 0 ? (C(d,0)-L(d,0))/range : double.NaN, touched ? d*(x.Floor-TickSize) : double.NaN);
+		}
+
+		// Aggregate only three contiguous closed five-minute bars. No added BarsInProgress
+		// events or changes to the primary order fill series. Use the last completed quarter.
+		int count15, parts15;
+		double high15, low15, close15, fast15, slow15, atr15;
+		DateTime last15;
+		void ContextBar9(bool reset)
+		{
+			if (reset) parts15 = 0;
+			int minute = Time[0].Minute % 15;
+			if (minute == 5)
+			{
+				high15 = High[0];
+				low15 = Low[0];
+				parts15 = 1;
+				return;
+			}
+			if (parts15 == 0 || Time[0] - Time[1] != TimeSpan.FromMinutes(5) ||
+				(parts15 == 1 ? minute != 10 : minute != 0))
+			{
+				parts15 = 0;
+				return;
+			}
+			high15 = Math.Max(high15, High[0]);
+			low15 = Math.Min(low15, Low[0]);
+			if (++parts15 != 3) return;
+			parts15 = 0;
+			double tr = high15 - low15;
+			if (count15 > 0) tr = Math.Max(tr, Math.Max(high15-close15, close15-low15));
+			close15 = Close[0];
+			last15 = Time[0];
+			count15++;
+			atr15 += (tr-atr15)/Math.Min(count15, S9ATRPeriod);
+			fast15 = count15 == 1 ? close15 : fast15 + 2.0*(close15-fast15)/(1+S9FastEMAPeriod);
+			slow15 = count15 == 1 ? close15 : slow15 + 2.0*(close15-slow15)/(1+S9SlowEMAPeriod);
+		}
+		string Bucket9(DateTime central)
+		{
+			int n = central.Hour*100 + central.Minute;
+			return n >= 1700 ? "Evening" : n < 600 ? "Overnight" : n < 800 ? "EarlyMorning" :
+				n < 830 ? "PreOpen" : n < 930 ? "OpeningHour" : n < 1100 ? "Morning" :
+				n < 1300 ? "Midday" : n < 1430 ? "Afternoon" : n < 1500 ? "Closing" : n < 1600 ? "Late" : "Other";
+		}
+		void Context9(int campaign)
+		{
+			if (!Csv) return;
+			DateTime ct = DateTime.MinValue;
+			if (central9 != null)
+			{
+				try
+				{
+					ct = TimeZoneInfo.ConvertTime(DateTime.SpecifyKind(Time[0], DateTimeKind.Unspecified),
+						NinjaTrader.Core.Globals.GeneralOptions.TimeZoneInfo, central9);
+				}
+				catch (ArgumentException err) { Print("S9 CT timestamp unavailable: " + err.Message); }
+			}
+			bool hasTime = ct != DateTime.MinValue;
+			double t = atr9[0], spread = fast9[0]-slow9[0], p = Close[0],
+				dm = p-mid9[0], dl = p-long9[0], dv = p-v;
+			bool have = count15 >= Math.Max(S9SlowEMAPeriod,S9ATRPeriod) && last15 <= Time[0] &&
+				Time[0]-last15 < TimeSpan.FromMinutes(15);
+			Write9("Context", run9, Instrument.FullName, tradingDay9, Time[0], seq9.Key, campaign, seq9.Direction,
+				hasTime ? (object)ct : "", hasTime ? Bucket9(ct) : "Unavailable",
+				hasTime ? ct.DayOfWeek.ToString() : "", t, fast9[0], slow9[0], slow9[0]-slow9[S9SlopeLookback],
+				spread, spread/t, dm, dm/t, dl, dl/t, dv, dv/t, have ? (object)last15 : "",
+				have ? fast15 : double.NaN, have ? slow15 : double.NaN, have ? atr15 : double.NaN,
+				have ? Math.Sign(fast15-slow15)*seq9.Direction : double.NaN, seq9.Number, seq9.DepthClass, seq9.Strength);
+		}
+
+		DateTime best9, worst9, target9, stopped9;
+		double runnerPeak9;
+		double Seconds9(DateTime when)
+		{
+			return when == DateTime.MinValue ? double.NaN : (when-opened).TotalSeconds;
+		}
+		void Observe9(double signed, DateTime when)
+		{
+			if (signed > peak) best9 = when;
+			if (signed < trough) worst9 = when;
+			if (ready && runs > runClosed) runnerPeak9 = Math.Max(runnerPeak9, signed);
+		}
+		void Complete9(DateTime when, double avg, double gross, double net, double exposure)
+		{
+			stats9.Completed++;
+			stats9.Net += net;
+			double unit = Math.Abs(avg-stop), favorable = ticks ? peak-dir*avg : double.NaN,
+				adverse = ticks ? dir*avg-trough : double.NaN;
+			Write9("Excursions", run9, Instrument.FullName, tradingDay9, activeKey9, serial, opened, when, dir,
+				filled, avg, exits/closed, stop, unit, unit/TickSize, unit*Point, exposure, gross, fees, net,
+				exposure > 0 ? net/exposure : double.NaN, ticks ? "LastEvents" : "Unavailable", favorable, adverse,
+				unit > 0 ? favorable/unit : double.NaN, unit > 0 ? adverse/unit : double.NaN,
+				ticks ? Seconds9(best9) : double.NaN, ticks ? Seconds9(worst9) : double.NaN,
+				Seconds9(target9), Seconds9(stopped9), ticks && ready && runs > 0 ? runnerPeak9-dir*runCost/runs : double.NaN,
+				favorable-dir*(exits/closed-avg));
+		}
+
 		// ---- OnBarUpdate ----
 		protected override void OnBarUpdate()
 		{
@@ -834,7 +1335,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 			}
 
 			if (ForwardOnly && State == State.Historical)
+			{
+				if (valid9) Advance9(reset, CurrentBar >= 205 && vol > 0 && a[0] > 0, "History");
 				return;
+			}
 
 			MarkImpulse(1, longImpulse, longImpulseMarker);
 			MarkImpulse(-1, shortImpulse, shortImpulseMarker);
@@ -863,7 +1367,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 				}
 
 				if (!warm)
+				{
+					if (valid9) Advance9(reset, false, gate);
 					return;
+				}
 
 				if (pending)
 				{
@@ -876,7 +1383,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 						Mark("x Expiry request", dir, 9, Brushes.Gray);
 					}
 
-					if (cutoff || halt || exp || L(dir, 0) <= dir * stop)
+					// Cancel only residual S9 entry orders. Never use the trend to exit a filled position.
+					bool invalid9 = id == 9 && filled < TradeSize &&
+						(Environment9() != dir || C(dir, 0) < dir * slow9[0] || losses >= MaxLosses ||
+						 day <= -DailyLoss || (filled == 0 && count >= MaxTrades));
+					if (cutoff || halt || exp || invalid9 || L(dir, 0) <= dir * stop)
 						CancelEntries();
 
 					if (filled > closed)
@@ -893,6 +1404,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 					}
 				}
 
+				bool confirmed9 = valid9 && Advance9(reset, warm, gate);
 				if (gate == "Open")
 					eligible++;
 
@@ -974,12 +1486,14 @@ namespace NinjaTrader.NinjaScript.Strategies
 							bottom = low;
 						}
 
+				if (confirmed9)
+					Select9(gate, cutoff, ref pick, ref side, ref bottom, ref decision);
 				if (pick == 0 || halt)
 					return;
 
 				{
 					int k = pick, d = side;
-					double e = H(d, 0) + TickSize, r = e - bottom + TickSize;
+					double e = k == 9 ? C(d, 0) : H(d, 0) + TickSize, r = e - bottom + TickSize;
 					expirySent = false;
 					dir = d;
 					id = k;
@@ -1002,6 +1516,22 @@ namespace NinjaTrader.NinjaScript.Strategies
 					if (TradeSize > pt)
 						SetStopLoss("Run", CalculationMode.Price, stop, false);
 
+					if (k == 9)
+					{
+						stats9.Sent++;
+						if (d > 0)
+							EnterLong(pt, "PT");
+						else
+							EnterShort(pt, "PT");
+						if (!halt && TradeSize > pt && closed == 0)
+						{
+							if (d > 0)
+								EnterLong(TradeSize - pt, "Run");
+							else
+								EnterShort(TradeSize - pt, "Run");
+						}
+						return;
+					}
 					totals[k, 3]++;
 
 					if (d > 0)
@@ -1039,7 +1569,14 @@ namespace NinjaTrader.NinjaScript.Strategies
 					}
 
 				if (Bars.IsLastBarOfSession)
+				{
 					Summary("SessionEnd");
+					if (valid9 && report9)
+					{
+						Discard9("SessionEnd");
+						Finish9();
+					}
+				}
 			}
 		}
 	}
